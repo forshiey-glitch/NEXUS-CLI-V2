@@ -23,6 +23,8 @@ import kotlin.math.sin
 fun NexusWaveMini(
     state: NexusPresenceState,
     amplitude: Float,
+    accentColor: Color = PandoraGreen,
+    errorColor: Color = Color(0xFFFF5252),
     modifier: Modifier = Modifier
 ) {
     val inf = rememberInfiniteTransition(label = "wave")
@@ -34,7 +36,7 @@ fun NexusWaveMini(
     val amp by animateFloatAsState(
         amplitude.coerceIn(0.04f, 1f), tween(120), label = "amp"
     )
-    val color = if (state == NexusPresenceState.ERROR) Color(0xFFFF5252) else PandoraGreen
+    val color = if (state == NexusPresenceState.ERROR) errorColor else accentColor
 
     Canvas(modifier) {
         val bars = 21

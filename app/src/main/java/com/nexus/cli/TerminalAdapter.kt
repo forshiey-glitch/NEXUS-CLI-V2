@@ -2,7 +2,7 @@ package com.nexus.cli
 
 import android.view.LayoutInflater
 import android.view.ViewGroup
-import androidx.core.content.ContextCompat
+import com.nexus.cli.core.ThemeManager
 import androidx.recyclerview.widget.RecyclerView
 import com.nexus.cli.databinding.ItemTerminalLineBinding
 
@@ -19,14 +19,14 @@ class TerminalAdapter : RecyclerView.Adapter<TerminalAdapter.LineHolder>() {
 
     override fun onBindViewHolder(holder: LineHolder, position: Int) {
         val line = lines[position]
-        val colorRes = when (line.type) {
-            LineType.INPUT -> R.color.nexus_green
-            LineType.ERROR -> R.color.nexus_red
-            LineType.SYSTEM -> R.color.nexus_cyan
-            LineType.OUTPUT -> R.color.text_primary
+        val theme = ThemeManager.getTheme(holder.itemView.context)
+        val color = when (line.type) {
+            LineType.INPUT, LineType.SYSTEM -> theme.accent
+            LineType.ERROR -> theme.error
+            LineType.OUTPUT -> theme.textPrimary
         }
         holder.binding.lineText.text = line.text
-        holder.binding.lineText.setTextColor(ContextCompat.getColor(holder.itemView.context, colorRes))
+        holder.binding.lineText.setTextColor(color)
     }
 
     override fun getItemCount(): Int = lines.size

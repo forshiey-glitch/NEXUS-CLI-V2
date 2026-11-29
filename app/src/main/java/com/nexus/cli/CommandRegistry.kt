@@ -7,6 +7,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import com.nexus.cli.core.ThemeManager
 
 class ShellContext(
     val appContext: Context,
@@ -52,6 +53,54 @@ class CommandRegistry {
 
         add(Command("clear", "clear", "Bersihkan layar terminal") { _, _ ->
             ShellResult(clear = true)
+        })
+
+        add(Command("git", "git <clone|list|remove|help>", "Unduh dan kelola snapshot repository publik GitHub") { _, _ ->
+            ShellResult.out("Jalankan 'git help' untuk penggunaan GitHub repository manager.")
+        })
+
+        add(Command("theme", "theme <nama|list|current>", "Ganti tema global aplikasi tanpa restart") { ctx, args ->
+            val requested = args.firstOrNull()?.lowercase(Locale.ROOT)
+            when {
+                requested == null || requested == "current" -> {
+                    val active = ThemeManager.getTheme(ctx.appContext).name
+                    ShellResult.out("Tema aktif: $active", "Tema tersedia: ${ThemeManager.availableThemes().joinToString(", ")}")
+                }
+                requested == "list" -> ShellResult.out(
+                    listOf("Tema tersedia:") + ThemeManager.availableThemes().map { "  $it" }
+                )
+                ThemeManager.setTheme(ctx.appContext, requested) -> ShellResult.out("Tema '$requested' diterapkan ke seluruh aplikasi.")
+                else -> ShellResult.error("theme: '$requested' tidak dikenal. Pilih: ${ThemeManager.availableThemes().joinToString(", ")}")
+            }
+        })
+
+        // Routed by ShellEngine so downloads run on Dispatchers.IO.
+        add(Command("fetch", "fetch <github-raw-url>", "Unduh file teks GitHub ke /nexus/scripts/" ) { _, _ ->
+            ShellResult.error("fetch: gunakan fetch <URL GitHub Raw>.")
+        })
+
+        // Routed by ShellEngine to the safe line-oriented script runner.
+        add(Command("nexus", "nexus script run <file>", "Jalankan script NEXUS yang diunduh (perintah allowlist)") { _, _ ->
+            ShellResult.error("usage: nexus script run <nama_file>")
+        })
+
+        add(Command("pwd", "pwd", "Tampilkan direktori VirtualFS saat ini") { ctx, _ ->
+            ShellResult.out(ctx.fs.cwd)
+        })
+
+        add(Command("echo", "echo <teks>", "Tampilkan teks di terminal") { _, args ->
+            ShellResult.out(args.joinToString(" "))
+        })
+
+        add(Command("cat", "cat <file>", "Baca file teks dari VirtualFS") { ctx, args ->
+            val path = args.firstOrNull()
+            if (path == null) {
+                ShellResult.error("usage: cat <file>")
+            } else {
+                val content = ctx.fs.read(path)
+                if (content == null) ShellResult.error("cat: file tidak ditemukan: $path")
+                else ShellResult.out(content.lines())
+            }
         })
 
         add(Command("time", "time", "Tampilkan jam sekarang") { _, _ ->

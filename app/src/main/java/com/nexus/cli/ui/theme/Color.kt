@@ -10,8 +10,8 @@ val Purple40 = Color(0xFF6650a4)
 val PurpleGrey40 = Color(0xFF625b71)
 val Pink40 = Color(0xFF7D5260)
 
-// Nexus Drawer / Robot
-val PandoraGreen = Color(0xFF00FF9C)
-val PandoraGlow = Color(0xFF39FF14)
-val PandoraDark = Color(0xFF0A1F14)
-val PandoraDim = Color(0xFF1F5C3F)
+// NEXUS visual system: restrained accents and deep neutral surfaces.
+val PandoraGreen = Color(0xFF8BD8C7)
+val PandoraGlow = Color(0xFFB5E8DD)
+val PandoraDark = Color(0xFF0B1220)
+val PandoraDim = Color(0xFF34445B)

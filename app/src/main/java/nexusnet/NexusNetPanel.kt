@@ -11,7 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
-import androidx.core.content.ContextCompat
+import com.nexus.cli.core.ThemeManager
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListAdapter
@@ -48,6 +48,7 @@ class NexusNetPanel @JvmOverloads constructor(
 
     private var lastNetworks: List<WifiTarget> = emptyList()
     private var selectedBssid: String? = null
+    private var lastTheme: ThemeManager.ThemeConfig? = null
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
 
     var onSelect: ((WifiTarget) -> Unit)? = null
@@ -66,6 +67,13 @@ class NexusNetPanel @JvmOverloads constructor(
     fun render(snapshot: WifiSnapshot) {
         lastNetworks = snapshot.networks
         submit(snapshot.networks)
+        val activeTheme = ThemeManager.getTheme(context)
+        if (activeTheme != lastTheme) {
+            lastTheme = activeTheme
+            adapter.notifyDataSetChanged()
+        }
+        tvStatus.setTextColor(activeTheme.textSecondary)
+        tvEmpty.setTextColor(activeTheme.textSecondary)
 
         val time = if (snapshot.updatedAtMs > 0L) timeFmt.format(Date(snapshot.updatedAtMs)) else "--:--:--"
         val age = if (snapshot.dataAgeSec >= 0L) " · data ${snapshot.dataAgeSec}s lalu" else ""
@@ -95,17 +103,19 @@ class NexusNetPanel @JvmOverloads constructor(
             val row = getItem(position)
             val t = row.target
             val ctx = holder.itemView.context
-            val green = ContextCompat.getColor(ctx, R.color.nexus_green)
-            val gray = ContextCompat.getColor(ctx, R.color.glass_stroke)
+            val theme = ThemeManager.getTheme(ctx)
+            val green = theme.accent
+            val gray = theme.textSecondary
 
             holder.b.wifiSsid.text = NexusNetPresenter.label(t)
             holder.b.wifiSsid.setTypeface(
                 Typeface.DEFAULT, if (row.selected) Typeface.BOLD else Typeface.NORMAL
             )
             holder.b.wifiSsid.setTextColor(
-                if (row.selected) green else ContextCompat.getColor(ctx, R.color.text_primary)
+                if (row.selected) green else theme.textPrimary
             )
             holder.b.wifiMeta.text = "${t.encryption} · CH ${t.channel} · ${t.signalDbm} dBm"
+            holder.b.wifiMeta.setTextColor(theme.textSecondary)
 
             val level = signalLevel(t.signalDbm)
             holder.b.wifiBars.text = SpannableString(BARS).apply {
@@ -113,7 +123,7 @@ class NexusNetPanel @JvmOverloads constructor(
                 setSpan(ForegroundColorSpan(gray), level, BARS.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             holder.itemView.setBackgroundColor(
-                if (row.selected) ContextCompat.getColor(ctx, R.color.nexus_green_soft) else 0
+                if (row.selected) ((0x26 shl 24) or (theme.accent and 0x00FFFFFF)) else android.graphics.Color.TRANSPARENT
             )
             holder.itemView.setOnClickListener { onClick(t) }
         }

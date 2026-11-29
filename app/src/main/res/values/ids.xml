@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="nexus_theme_text_role" type="id" />
+    <item name="nexus_theme_root" type="id" />
+    <item name="nexus_theme_image_role" type="id" />
+</resources>

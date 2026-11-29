@@ -1,28 +1,23 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
-
-    <color name="nexus_bg">#0A0A0C</color>
-    <color name="nexus_bg_end">#0D1511</color>
-    <color name="nexus_green">#00FF66</color>
-    <color name="nexus_green_soft">#2200FF66</color>
-    <color name="nexus_cyan">#4DD0E1</color>
-    <color name="nexus_amber">#FFB020</color>
-    <color name="nexus_red">#FF4D4D</color>
-    <color name="nexus_red_header">#CCB3262D</color>
-    <color name="nexus_green_header">#3300FF66</color>
-
-    <color name="glass_fill">#14FFFFFF</color>
-    <color name="glass_stroke">#2EFFFFFF</color>
-    <color name="terminal_fill">#F2101014</color>
-
-    <color name="text_primary">#F2F2F5</color>
-    <color name="text_secondary">#8C8C96</color>
-
-    <!-- Dipakai view_wifi_lab_card.xml (NEXUS-NET) -->
-    <color name="nn_green">#00FF66</color>
-    <color name="nn_green_soft">#2200FF66</color>
-    <color name="nn_text_primary">#F2F2F5</color>
-    <color name="nn_text_secondary">#8C8C96</color>
+    <!--  Modern dark glass palette  -->
+    <color name="nexus_bg">#FF0B1220</color>
+    <color name="nexus_bg_end">#FF111B2D</color>
+    <color name="nexus_green">#FF8BD8C7</color>
+    <color name="nexus_green_soft">#268BD8C7</color>
+    <color name="nexus_cyan">#FF9DB7F5</color>
+    <color name="nexus_amber">#FFFFC58A</color>
+    <color name="nexus_red">#FFFF7885</color>
+    <color name="nexus_red_header">#33FF7885</color>
+    <color name="nexus_green_header">#268BD8C7</color>
+    <color name="glass_fill">#A619263A</color>
+    <color name="glass_stroke">#35FFFFFF</color>
+    <color name="terminal_fill">#E6101726</color>
+    <color name="text_primary">#FFF1F4FA</color>
+    <color name="text_secondary">#FF9AA7BA</color>
+    <color name="nn_green">#FF8BD8C7</color>
+    <color name="nn_green_soft">#268BD8C7</color>
+    <color name="nn_text_primary">#FFF1F4FA</color>
+    <color name="nn_text_secondary">#FF9AA7BA</color>
 </resources>

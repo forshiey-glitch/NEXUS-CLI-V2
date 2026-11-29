@@ -63,10 +63,12 @@ import com.google.android.material.shape.RelativeCornerSize
 import com.nexus.cli.databinding.ActivityMainBinding
 import com.nexus.cli.nexusdrawer.NexusDrawerViewModel // NEXUS-DRAWER
 import com.nexus.cli.nexusdrawer.NexusShell // NEXUS-DRAWER
+import com.nexus.cli.core.ThemeManager
 import com.nexus.cli.nexusnet.NexusNetPresenter
 import com.nexus.cli.nexusnet.WifiLiveScanner
 import com.nexus.cli.nexusnet.WifiTarget
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -171,10 +173,17 @@ class MainActivity : AppCompatActivity(), PageActions {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ThemeManager.initialize(this)
         binding = ActivityMainBinding.inflate(layoutInflater)
+        binding.root.setTag(R.id.nexus_theme_root, true)
         // NEXUS-DRAWER: UI lama dibungkus NexusShell (overlay), isinya tidak diubah.
         nexusVm = ViewModelProvider(this)[NexusDrawerViewModel::class.java]
         setContentView(createNexusRoot())
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                ThemeManager.themeFlow.collect { applySavedAppearance() }
+            }
+        }
 
         prefs = getSharedPreferences(VoiceForegroundService.PREFS_NAME, Context.MODE_PRIVATE)
         MediaRepository.attach(this)
@@ -205,6 +214,13 @@ class MainActivity : AppCompatActivity(), PageActions {
         startWeatherLoop()
         startMediaCollector()
         startWifiLoop()
+    }
+
+    private fun applySavedAppearance() {
+        window.decorView.post {
+            ThemeManager.applyTheme(this)
+            terminalAdapter.notifyDataSetChanged()
+        }
     }
 
     // ---------- NEXUS-DRAWER ----------
@@ -240,6 +256,7 @@ class MainActivity : AppCompatActivity(), PageActions {
 
     override fun onResume() {
         super.onResume()
+        applySavedAppearance()
         MediaRepository.refresh(this)
         refreshMicIcon()
         promptDefaultLauncherIfNeeded()
@@ -295,6 +312,7 @@ class MainActivity : AppCompatActivity(), PageActions {
         binding.viewPager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
                 updateIndicator(position)
+                applySavedAppearance()
                 if (position != NexusPagerAdapter.PAGE_TERMINAL) hideKeyboard()
             }
         })
@@ -339,6 +357,7 @@ class MainActivity : AppCompatActivity(), PageActions {
     /** Dipanggil adapter setiap kali halaman terminal dibuat (idempotent). */
     override fun onTerminalReady(views: TerminalViews) {
         terminalViews = views
+        applySavedAppearance()
         if (!terminalInputTypeCaptured) {
             terminalInputType = views.input.inputType
             terminalInputTypeCaptured = true
@@ -535,9 +554,8 @@ class MainActivity : AppCompatActivity(), PageActions {
                         "BAT --"
                     }
                     val low = snap.batteryPct in 0..19 && !snap.charging
-                    binding.statusBattery.setTextColor(
-                        ContextCompat.getColor(this@MainActivity, if (low) R.color.nexus_red else R.color.nexus_green)
-                    )
+                    val activeTheme = ThemeManager.getTheme(this@MainActivity)
+                    binding.statusBattery.setTextColor(if (low) activeTheme.error else activeTheme.accent)
                     delay(1500)
                 }
             }

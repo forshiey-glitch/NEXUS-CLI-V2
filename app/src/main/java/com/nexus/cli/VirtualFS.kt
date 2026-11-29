@@ -47,6 +47,7 @@ class VirtualFS(context: Context) {
         }
     }
 
+    @Synchronized
     fun save() = persist(state)
 
     private fun mkDir(name: String, vararg kids: FsNode) =
@@ -124,6 +125,7 @@ class VirtualFS(context: Context) {
     }
 
     /** Return null jika sukses, atau pesan error. */
+    @Synchronized
     fun cd(path: String?): String? {
         val target = if (path.isNullOrBlank()) split(FS_HOME) else resolve(path)
         val node = nodeAt(target) ?: return "cd: $path: No such file or directory"
@@ -134,6 +136,7 @@ class VirtualFS(context: Context) {
     }
 
     /** Return null jika path tidak ada. */
+    @Synchronized
     fun ls(path: String?): List<FsNode>? {
         val segs = if (path.isNullOrBlank()) split(state.cwd) else resolve(path)
         val node = nodeAt(segs) ?: return null
@@ -142,6 +145,7 @@ class VirtualFS(context: Context) {
     }
 
     /** Return null jika sukses, atau pesan error. */
+    @Synchronized
     fun rm(path: String, recursive: Boolean): String? {
         val segs = resolve(path)
         if (segs.isEmpty()) return "rm: refusing to remove '/'"
@@ -156,7 +160,64 @@ class VirtualFS(context: Context) {
         return null
     }
 
+    /** Membaca file virtual; mengembalikan null jika path tidak ada atau berupa direktori. */
+    @Synchronized
+    fun read(path: String): String? {
+        val node = nodeAt(resolve(path)) ?: return null
+        return if (node.isDir) null else node.content
+    }
+
+    @Synchronized
+    fun exists(path: String): Boolean = nodeAt(resolve(path)) != null
+
+    /** Membuat direktori dan seluruh parent yang belum ada di VirtualFS. */
+    @Synchronized
+    fun mkdirs(path: String): Boolean {
+        val segments = resolve(path)
+        var current = state.root
+        for (segment in segments) {
+            val existing = current.children.firstOrNull { it.name == segment }
+            if (existing != null) {
+                if (!existing.isDir) return false
+                current = existing
+            } else {
+                val created = FsNode(segment, isDir = true)
+                current.children.add(created)
+                current = created
+            }
+        }
+        save()
+        return true
+    }
+
+    /** Menulis file dengan status sukses/gagal yang eksplisit. */
+    @Synchronized
+    fun writeChecked(
+        path: String,
+        content: String,
+        append: Boolean = false,
+        createParents: Boolean = false
+    ): Boolean {
+        val segments = resolve(path)
+        if (segments.isEmpty()) return false
+        val parentPath = "/" + segments.dropLast(1).joinToString("/")
+        if (createParents && !mkdirs(parentPath)) return false
+        val parent = nodeAt(segments.dropLast(1)) ?: return false
+        if (!parent.isDir) return false
+        val name = segments.last()
+        val existing = parent.children.firstOrNull { it.name == name }
+        if (existing != null) {
+            if (existing.isDir) return false
+            existing.content = if (append) existing.content + content else content
+        } else {
+            parent.children.add(FsNode(name, isDir = false, content = content))
+        }
+        save()
+        return true
+    }
+
     /** Menulis file virtual. Membuat file baru jika belum ada. */
+    @Synchronized
     fun write(path: String, content: String, append: Boolean = false) {
         val segs = resolve(path)
         if (segs.isEmpty()) return

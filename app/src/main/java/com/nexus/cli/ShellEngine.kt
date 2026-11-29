@@ -2,7 +2,13 @@ package com.nexus.cli
 
 import android.content.Context
 import com.nexus.cli.nexusdrawer.NexusDrawerViewModel
+import com.nexus.cli.core.GithubFetcher
+import com.nexus.cli.core.NexusGitHubManager
+import com.nexus.cli.core.ScriptRunner
 import com.nexus.cli.nexusnet.NexusNetCommand
+import com.nexus.cli.nexusnet.NexusDiagCommand
+import com.nexus.cli.nexusnet.NexusSecurityCommand
+import com.nexus.cli.nexusnet.NexusCyberCommand
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -41,9 +47,18 @@ class ShellEngine(
     private val appContext = context.applicationContext
     private val sensorCommand = SensorCommand(appContext)
     private val chartCommand = ChartCommand(cpuProvider)
+    private val githubManager = NexusGitHubManager(appContext)
+    private val githubFetcher = GithubFetcher()
+    private val scriptRunner = ScriptRunner()
 
     /** Modul Wi-Fi lab (legal, tanpa cracking). MainActivity mengisi onNeedLocationPermission. */
     val nexusNet = NexusNetCommand(appContext)
+    /** Diagnostik jaringan satu-target; tidak melakukan scanning rentang atau eksploitasi. */
+    private val nexusDiag = NexusDiagCommand()
+    /** Toolkit pemeriksaan keamanan defensif: HTTP headers, TLS, hash, dan subnet. */
+    private val nexusSecurity = NexusSecurityCommand()
+    /** Lima modul cybersecurity tambahan: scanner, analyzer, web, auditor, report. */
+    private val nexusCyber = NexusCyberCommand(appContext)
 
     /** True saat terminal menunggu password Wi-Fi: echo harus disamarkan, baris tidak boleh di-parse. */
     val isAwaitingSecret: Boolean get() = nexusNet.isAwaitingPassword
@@ -181,13 +196,87 @@ class ShellEngine(
             "voice-on" -> toggleVoice(true)
             "voice-off" -> toggleVoice(false)
             "media" -> mediaCommand(args)
+            "nexus-diag" -> nexusDiagCommand(args)
+            "nexus-sec" -> nexusSecurityCommand(args)
+            "nexus-scan", "nexus-analyze", "nexus-web", "nexus-audit", "nexus-report" -> nexusCyberCommand(cmd, args)
+            "git" -> githubCommand(args)
+            "fetch" -> fetchGitHubFile(args)
             "nexus-net" -> nexusNetCommand(args)
+            "nexus" -> nexusCommand(args)
             else -> runRegistry(cmd, args)
         }
     }
 
+
+    /** Download one raw text file directly into VirtualFS. */
+    private suspend fun fetchGitHubFile(args: List<String>): ShellResult {
+        val url = args.firstOrNull() ?: return ShellResult.error("usage: fetch <github-raw-url>")
+        return try {
+            val result = withContext(Dispatchers.IO) { githubFetcher.fetch(url, shellContext.fs) }
+            ShellResult.out("[github] tersimpan: ${result.path}", "[github] ${result.bytes} bytes")
+        } catch (error: Exception) {
+            ShellResult.error("fetch: ${error.message ?: "gagal mengunduh file"}")
+        }
+    }
+
+    /** `nexus script run <file>` executes a bounded allowlisted NEXUS command script. */
+    private suspend fun nexusCommand(args: List<String>): ShellResult {
+        if (args.firstOrNull()?.lowercase(Locale.ROOT) != "script" || args.getOrNull(1)?.lowercase(Locale.ROOT) != "run") {
+            return ShellResult.error("usage: nexus script run <nama_file>")
+        }
+        val file = args.getOrNull(2) ?: return ShellResult.error("usage: nexus script run <nama_file>")
+        if (args.size > 3) return ShellResult.error("nexus script run: gunakan satu nama file.")
+        return try {
+            scriptRunner.run(shellContext.fs, file) { line: String -> executeScriptLine(line) }
+        } catch (error: Exception) {
+            ShellResult.error("script: ${error.message ?: "gagal menjalankan script"}")
+        }
+    }
+
+    /** Executes only the script allowlist, bypassing aliases, pipes, redirects and special routers. */
+    private suspend fun executeScriptLine(line: String): ShellResult {
+        val tokens = line.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        val command = tokens.firstOrNull()?.lowercase(Locale.ROOT) ?: return ShellResult()
+        val args = tokens.drop(1)
+        return when (command) {
+            "git" -> {
+                if (args.firstOrNull()?.lowercase(Locale.ROOT) !in setOf("help", "list")) {
+                    ShellResult.error("script: hanya 'git list' dan 'git help' yang diizinkan.")
+                } else githubCommand(args)
+            }
+            else -> runRegistry(command, args)
+        }
+    }
+
+    /** Download arsip repository publik GitHub ke penyimpanan privat aplikasi; tidak mengeksekusi source code. */
+    private suspend fun githubCommand(args: List<String>): ShellResult {
+        val output = withContext(Dispatchers.IO) { githubManager.execute(args) }
+        return ShellResult.out(output.lines())
+    }
+
+    /** Router lima modul cybersecurity tambahan; seluruh I/O berjalan di dispatcher IO. */
+    private suspend fun nexusCyberCommand(command: String, args: List<String>): ShellResult {
+        val text = withContext(Dispatchers.IO) { nexusCyber.execute(command, args) }
+        return ShellResult.out(text.lines())
+    }
+
+    /** `nexus-sec` menjalankan pemeriksaan keamanan defensif pada satu URL/host atau input lokal. */
+    private suspend fun nexusSecurityCommand(args: List<String>): ShellResult {
+        val text = withContext(Dispatchers.IO) { nexusSecurity.execute(args) }
+        return ShellResult.out(text.lines())
+    }
+
+    /** `nexus-diag` menjalankan pemeriksaan diagnostik jaringan satu-target. */
+    private suspend fun nexusDiagCommand(args: List<String>): ShellResult {
+        val text = withContext(Dispatchers.IO) { nexusDiag.execute(args) }
+        return ShellResult.out(text.lines())
+    }
+
     /** `nexus-net <scan|stop|select|connect|db|log|help>` -> NexusNetCommand. */
     private suspend fun nexusNetCommand(args: List<String>): ShellResult {
+        if (args.firstOrNull()?.lowercase(Locale.ROOT) == "pull") {
+            return fetchGitHubFile(args.drop(1))
+        }
         val text = withContext(Dispatchers.Default) { nexusNet.execute(args) }
         return ShellResult.out(text.lines())
     }
@@ -250,6 +339,16 @@ class ShellEngine(
             "  voice-off        Matikan mikrofon",
             "  media <skip|prev|play|pause|toggle>  Kontrol media",
             "  nexus-net <scan|stop|select|connect|db|log|help>  Wi-Fi Lab",
+            "  nexus-diag <interfaces|dns|ping|tcp|help>  Diagnostik jaringan",
+            "  nexus-sec <headers|tls|sha256|subnet|help>  Security toolkit",
+            "  nexus-scan <discover|ports|help>             Network inventory",
+            "  nexus-analyze <traffic|pcap|help>            Traffic analysis",
+            "  nexus-web <inspect|help>                     Passive web inspection",
+            "  nexus-audit <local|url|help>                 Security assessment",
+            "  nexus-report <list|latest|show|export>      Report manager",
+            "  theme <cyberpunk|debian|matrix|light>       Tema global aplikasi",
+            "  nexus-net pull <raw-url> / fetch <url>     Unduh file ke /nexus/scripts/",
+            "  nexus script run <file>                    Jalankan script NEXUS terbatas",
             "  Pipe: cmd | grep|head|tail|wc   Redirect: cmd > file, cmd >> file"
         )
     }
