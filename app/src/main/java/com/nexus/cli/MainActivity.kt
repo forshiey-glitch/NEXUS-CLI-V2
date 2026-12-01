@@ -30,6 +30,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
+import android.text.method.PasswordTransformationMethod
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup // NEXUS-DRAWER
@@ -38,6 +39,8 @@ import android.view.animation.LinearInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.ImageView
+import android.widget.EditText
+import android.widget.TextView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.Toast
@@ -66,6 +69,7 @@ import com.nexus.cli.nexusdrawer.NexusShell // NEXUS-DRAWER
 import com.nexus.cli.core.ThemeManager
 import com.nexus.cli.assistant.memory.AssistantMemoryRepository
 import com.nexus.cli.assistant.sync.MemorySyncScheduler
+import com.nexus.cli.assistant.sync.FirebaseAccountRepository
 import com.nexus.cli.assistant.robot.NexusSpeechOutput
 import com.nexus.cli.nexusdrawer.NexusPresenceState
 import com.nexus.cli.nexusnet.NexusNetPresenter
@@ -260,6 +264,7 @@ class MainActivity : AppCompatActivity(), PageActions {
             NexusShell(
                 viewModel = nexusVm,
                 onMicClick = { togglePushToTalk() },
+                onAccountClick = { showCloudAccountDialog() },
                 onKeyboardClick = {
                     nexusVm.close()
                     openTerminal(showKeyboard = true)
@@ -691,6 +696,81 @@ class MainActivity : AppCompatActivity(), PageActions {
         // Push-to-talk: tidak ada auto-start mikrofon saat launcher dibuka.
         setMicState(false)
         refreshMicIcon()
+    }
+
+    private fun showCloudAccountDialog() {
+        val accounts = FirebaseAccountRepository(applicationContext)
+        if (!accounts.isAvailable) {
+            toast("Firebase belum dikonfigurasi. Periksa local.properties dan Firebase Console.")
+            return
+        }
+
+        val signedIn = accounts.currentUser
+        if (signedIn != null) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Akun NEXUS Cloud")
+                .setMessage("Login sebagai ${signedIn.email ?: signedIn.uid}\n\nMemori baru yang ditautkan ke akun ini dapat disinkronkan melalui Firestore.")
+                .setPositiveButton("Logout") { _, _ ->
+                    accounts.signOut()
+                    toast("Berhasil logout. Memori lokal tetap tersimpan di perangkat.")
+                }
+                .setNeutralButton("Hubungkan memori lokal") { _, _ ->
+                    lifecycleScope.launch {
+                        runCatching { assistantMemoryRepository.attachDeviceMemoriesToCurrentAccount() }
+                            .onSuccess { toast("Memori lokal ditautkan ke akun dan antrean sinkronisasi dibuat.") }
+                            .onFailure { toast("Gagal menghubungkan memori: ${it.message}") }
+                    }
+                }
+                .setNegativeButton("Tutup", null)
+                .show()
+            return
+        }
+
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 12, 48, 0)
+        }
+        val email = EditText(this).apply {
+            hint = "Email"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        val password = EditText(this).apply {
+            hint = "Password (minimal 8 karakter)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            transformationMethod = PasswordTransformationMethod.getInstance()
+        }
+        form.addView(email, LinearLayout.LayoutParams(-1, -2))
+        form.addView(password, LinearLayout.LayoutParams(-1, -2))
+        MaterialAlertDialogBuilder(this)
+            .setTitle("NEXUS Cloud Account")
+            .setMessage("Login atau buat akun untuk mengaktifkan sinkronisasi memori cloud. Password hanya dikirim ke Firebase Authentication dan tidak disimpan oleh NEXUS.")
+            .setView(form)
+            .setPositiveButton("Login", null)
+            .setNeutralButton("Daftar", null)
+            .setNegativeButton("Batal", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val mail = email.text.toString().trim()
+                        val pass = password.text.toString()
+                        lifecycleScope.launch {
+                            runCatching { accounts.signIn(mail, pass) }
+                                .onSuccess { dialog.dismiss(); toast("Login berhasil. Sinkronisasi memori dijadwalkan.") }
+                                .onFailure { toast("Login gagal: ${it.message}") }
+                        }
+                    }
+                    dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                        val mail = email.text.toString().trim()
+                        val pass = password.text.toString()
+                        lifecycleScope.launch {
+                            runCatching { accounts.register(mail, pass) }
+                                .onSuccess { dialog.dismiss(); toast("Akun dibuat. Sinkronisasi memori dijadwalkan.") }
+                                .onFailure { toast("Pendaftaran gagal: ${it.message}") }
+                        }
+                    }
+                }
+                dialog.show()
+            }
     }
 
     private fun setMic(enable: Boolean) {

@@ -70,6 +70,7 @@ fun NexusDrawer(
     onGlassChange: (Boolean) -> Unit,
     onMic: () -> Unit,
     onKeyboard: () -> Unit,
+    onAccount: () -> Unit,
     onSettings: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -107,6 +108,36 @@ fun NexusDrawer(
                 Spacer(Modifier.height(6.dp))
                 SpeechBubble(message, state, accent, textPrimary, errorColor)
                 if (active) NexusRobot(state, amplitude, accent, errorColor, robotFace, Modifier.size(154.dp)) else Spacer(Modifier.size(154.dp))
+                Spacer(Modifier.height(4.dp))
+                // Large, easy-to-reach push-to-talk control placed directly under the robot.
+                Box(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (micActive) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
+                        .border(1.dp, accent.copy(alpha = if (micActive) 0.75f else 0.32f), RoundedCornerShape(18.dp))
+                        .clickable(role = Role.Button, onClick = onMic)
+                        .semantics { contentDescription = if (micActive) "Stop voice input" else "Start voice input" }
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                        Canvas(Modifier.size(22.dp)) { iconMic(if (micActive) accent else textPrimary) }
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                if (micActive) "SEDANG MENDENGARKAN · KETUK UNTUK BATAL" else "TEKAN UNTUK BICARA",
+                                color = if (micActive) accent else textPrimary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.45.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text("Push-to-talk · satu sesi perintah", color = textSecondary, fontSize = 9.sp)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 NexusWaveMini(state, amplitude, accent, errorColor, Modifier.width(190.dp).height(30.dp))
                 Spacer(Modifier.height(8.dp))
                 Text(statusText, color = statusColor, fontFamily = FontFamily.Monospace, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -155,8 +186,8 @@ fun NexusDrawer(
         Text("QUICK ACTIONS", color = textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.align(Alignment.Start))
         Spacer(Modifier.height(9.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            NexusIconButton("Mikrofon", micActive, accent, textSecondary, onMic) { iconMic(it) }
             NexusIconButton("Terminal", false, accent, textSecondary, onKeyboard) { iconKeyboard(it) }
+            NexusIconButton("Akun cloud", false, accent, textSecondary, onAccount) { iconAccount(it) }
             NexusIconButton("Pengaturan", false, accent, textSecondary, onSettings) { iconSettings(it) }
             NexusIconButton("Tutup", false, accent, textSecondary, onClose) { iconClose(it) }
         }
@@ -216,6 +247,11 @@ private fun DrawScope.iconKeyboard(c: Color) = scale(size.minDimension / 24f, Of
     drawRoundRect(c, Offset(2.5f, 6f), Size(19f, 12f), CornerRadius(2.5f), style = IconStroke)
     for (x in floatArrayOf(6.5f, 9.8f, 13.2f, 16.5f)) drawCircle(c, 0.9f, Offset(x, 10f))
     drawLine(c, Offset(8f, 14.2f), Offset(16f, 14.2f), 1.8f, StrokeCap.Round)
+}
+
+private fun DrawScope.iconAccount(c: Color) = scale(size.minDimension / 24f, Offset.Zero) {
+    drawCircle(c, 3.8f, Offset(12f, 8f), style = IconStroke)
+    drawArc(c, 0f, 180f, false, Offset(4f, 12f), Size(16f, 10f), style = IconStroke)
 }
 
 private fun DrawScope.iconSettings(c: Color) = scale(size.minDimension / 24f, Offset.Zero) {

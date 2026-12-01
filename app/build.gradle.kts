@@ -29,6 +29,7 @@ android {
         buildConfigField("String", "NEXUS_FIREBASE_APP_ID", "\"${localConfig("NEXUS_FIREBASE_APP_ID")}\"")
         buildConfigField("String", "NEXUS_FIREBASE_PROJECT_ID", "\"${localConfig("NEXUS_FIREBASE_PROJECT_ID")}\"")
         buildConfigField("String", "NEXUS_FIREBASE_SENDER_ID", "\"${localConfig("NEXUS_FIREBASE_SENDER_ID")}\"")
+        buildConfigField("String", "NEXUS_FIREBASE_STORAGE_BUCKET", "\"${localConfig("NEXUS_FIREBASE_STORAGE_BUCKET")}\"")
     }
 
     buildTypes {

@@ -10,9 +10,9 @@ import com.nexus.cli.BuildConfig
 /** Firebase is optional: NEXUS remains usable when these values are not configured. */
 object NexusFirebase {
     fun isConfigured(): Boolean = BuildConfig.NEXUS_FIREBASE_API_KEY.isNotBlank() &&
-        BuildConfig.NEXUS_FIREBASE_APP_ID.isNotBlank() &&
-        BuildConfig.NEXUS_FIREBASE_PROJECT_ID.isNotBlank() &&
-        BuildConfig.NEXUS_FIREBASE_SENDER_ID.isNotBlank()
+            BuildConfig.NEXUS_FIREBASE_APP_ID.isNotBlank() &&
+            BuildConfig.NEXUS_FIREBASE_PROJECT_ID.isNotBlank() &&
+            BuildConfig.NEXUS_FIREBASE_SENDER_ID.isNotBlank()
 
     fun initialize(context: Context): Boolean {
         if (!isConfigured()) return false
@@ -23,6 +23,7 @@ object NexusFirebase {
                     .setApplicationId(BuildConfig.NEXUS_FIREBASE_APP_ID)
                     .setProjectId(BuildConfig.NEXUS_FIREBASE_PROJECT_ID)
                     .setGcmSenderId(BuildConfig.NEXUS_FIREBASE_SENDER_ID)
+                    .setStorageBucket(BuildConfig.NEXUS_FIREBASE_STORAGE_BUCKET.takeIf { it.isNotBlank() })
                     .build()
                 FirebaseApp.initializeApp(context.applicationContext, options)
             }

@@ -38,6 +38,7 @@ fun NexusShell(
     viewModel: NexusDrawerViewModel,
     onMicClick: () -> Unit,
     onKeyboardClick: () -> Unit,
+    onAccountClick: () -> Unit,
     onSettingsClick: () -> Unit,
     content: @Composable () -> Unit
 ) {
@@ -134,6 +135,7 @@ fun NexusShell(
                         },
                         onMic = onMicClick,
                         onKeyboard = onKeyboardClick,
+                        onAccount = onAccountClick,
                         onSettings = onSettingsClick,
                         onClose = { viewModel.close() },
                         active = visible,
