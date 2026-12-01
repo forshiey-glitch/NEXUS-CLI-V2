@@ -23,7 +23,11 @@ class VoiceCommandHandler(
     private val onHeard: (text: String, isFinal: Boolean) -> Unit,
     private val onCommand: (command: String) -> Unit,
     private val onSpeechDetected: () -> Unit,
-    private val onFatalError: () -> Unit
+    private val onFatalError: () -> Unit,
+    private val continuousListening: Boolean = true,
+    private val languageTag: String = "id-ID",
+    private val onSessionFinished: () -> Unit = {},
+    private val onAudioLevel: (Float) -> Unit = {}
 ) {
 
     private enum class MediaAction { NEXT, PREV, PLAY, PAUSE }
@@ -86,7 +90,7 @@ class VoiceCommandHandler(
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, LANGUAGE_TAG)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
         }
@@ -105,7 +109,7 @@ class VoiceCommandHandler(
         try {
             sr.startListening(intent)
         } catch (_: Exception) {
-            scheduleRestart(RESTART_DELAY_ERROR_MS)
+            if (continuousListening) scheduleRestart(RESTART_DELAY_ERROR_MS) else finishOneShot()
         }
 
         // SpeechRecognizer sistem meminta audio focus sendiri tiap sesi dan bisa menjeda lagu.
@@ -156,7 +160,9 @@ class VoiceCommandHandler(
             onSpeechDetected()
         }
 
-        override fun onRmsChanged(rmsdB: Float) = Unit
+        override fun onRmsChanged(rmsdB: Float) {
+            onAudioLevel(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
+        }
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onEndOfSpeech() = Unit
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
@@ -169,8 +175,8 @@ class VoiceCommandHandler(
                     setBeepMuted(false)
                     onFatalError()
                 }
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> scheduleRestart(RESTART_DELAY_BUSY_MS)
-                else -> scheduleRestart(RESTART_DELAY_MS)
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> if (continuousListening) scheduleRestart(RESTART_DELAY_BUSY_MS) else finishOneShot()
+                else -> if (continuousListening) scheduleRestart(RESTART_DELAY_MS) else finishOneShot()
             }
         }
 
@@ -209,7 +215,9 @@ class VoiceCommandHandler(
                 onSpeechDetected()
 
                 val media = candidates.firstNotNullOfOrNull { c ->
-                    wakeRegex.find(c)?.let { parseMedia(normalize(it.groupValues[1])) }
+                    val normalized = normalize(c)
+                    val wakeCommand = wakeRegex.find(c)?.groupValues?.get(1)?.let(::normalize)
+                    parseMedia(wakeCommand ?: if (!continuousListening) normalized else "")
                 }
                 if (media != null) {
                     runMedia(media)
@@ -217,11 +225,13 @@ class VoiceCommandHandler(
                     val best = candidates.first().trim()
                     if (best.isNotEmpty()) onHeard(best, true)
 
-                    val command = candidates.firstNotNullOfOrNull { extractCommand(it) }
+                    val command = candidates.firstNotNullOfOrNull {
+                        extractCommand(it) ?: if (!continuousListening) extractTapCommand(it) else null
+                    }
                     if (command != null) onCommand(command)
                 }
             }
-            scheduleRestart(RESTART_DELAY_MS)
+            if (continuousListening) scheduleRestart(RESTART_DELAY_MS) else finishOneShot()
         }
     }
 
@@ -229,11 +239,12 @@ class VoiceCommandHandler(
         rest.trim().trimEnd('.', ',', '!', '?').lowercase(Locale.ROOT)
 
     private fun parseMedia(rest: String): MediaAction? = when (rest) {
-        "skip", "next", "skip song", "next song", "next track", "skip track", "skip this", "skip it" ->
-            MediaAction.NEXT
-        "previous", "prev", "back", "previous song", "previous track", "go back" -> MediaAction.PREV
-        "play", "resume", "play music" -> MediaAction.PLAY
-        "pause", "pause music", "stop music" -> MediaAction.PAUSE
+        "skip", "next", "skip song", "next song", "next track", "skip track", "skip this", "skip it",
+        "berikutnya", "lagu selanjutnya", "lewati lagu", "next lagu" -> MediaAction.NEXT
+        "previous", "prev", "back", "previous song", "previous track", "go back",
+        "sebelumnya", "lagu sebelumnya" -> MediaAction.PREV
+        "play", "resume", "play music", "putar musik", "lanjutkan musik", "putar" -> MediaAction.PLAY
+        "pause", "pause music", "stop music", "jeda musik", "hentikan musik", "berhenti musik" -> MediaAction.PAUSE
         else -> null
     }
 
@@ -253,7 +264,7 @@ class VoiceCommandHandler(
         }
     }
 
-    /** Perintah non-media: "Nexus clear screen" -> "clear"; "Nexus time" -> "time". */
+    /** Continuous mode requires the wake phrase; tap mode accepts a small safe command whitelist. */
     fun extractCommand(spoken: String): String? {
         val match = wakeRegex.find(spoken) ?: return null
         val rest = normalize(match.groupValues[1])
@@ -264,8 +275,28 @@ class VoiceCommandHandler(
         }
     }
 
+    private fun extractTapCommand(spoken: String): String? = when (normalize(spoken)) {
+        "clear", "clear screen", "bersihkan layar", "hapus layar" -> "clear"
+        "time", "jam", "jam berapa", "waktu" -> "time"
+        "date", "tanggal", "tanggal berapa" -> "date"
+        "help", "bantuan", "perintah" -> "help"
+        "apps", "aplikasi" -> "apps"
+        "weather", "cuaca" -> "weather"
+        else -> null
+    }
+
+    private fun finishOneShot() {
+        if (continuousListening) return
+        listening = false
+        handler.post {
+            recognizer?.let { try { it.destroy() } catch (_: Exception) {} }
+            recognizer = null
+            setBeepMuted(false)
+            onSessionFinished()
+        }
+    }
+
     companion object {
-        private const val LANGUAGE_TAG = "en-US"
         private const val RESTART_DELAY_MS = 300L
         private const val RESTART_DELAY_BUSY_MS = 2000L
         private const val RESTART_DELAY_ERROR_MS = 1000L

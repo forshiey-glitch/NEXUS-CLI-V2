@@ -1,8 +1,19 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
 }
+
+val nexusLocalProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+
+fun localConfig(name: String): String = nexusLocalProperties.getProperty(name, "")
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
 
 android {
     namespace = "com.nexus.cli"
@@ -14,6 +25,10 @@ android {
         targetSdk = 36
         versionCode = 2
         versionName = "2.0.0"
+        buildConfigField("String", "NEXUS_FIREBASE_API_KEY", "\"${localConfig("NEXUS_FIREBASE_API_KEY")}\"")
+        buildConfigField("String", "NEXUS_FIREBASE_APP_ID", "\"${localConfig("NEXUS_FIREBASE_APP_ID")}\"")
+        buildConfigField("String", "NEXUS_FIREBASE_PROJECT_ID", "\"${localConfig("NEXUS_FIREBASE_PROJECT_ID")}\"")
+        buildConfigField("String", "NEXUS_FIREBASE_SENDER_ID", "\"${localConfig("NEXUS_FIREBASE_SENDER_ID")}\"")
     }
 
     buildTypes {
@@ -34,7 +49,9 @@ android {
     buildFeatures {
         viewBinding = true
         compose = true
+        buildConfig = true
     }
+
 }
 
 dependencies {
@@ -62,6 +79,13 @@ dependencies {
     implementation("androidx.room:room-runtime:$roomVersion")
     implementation("androidx.room:room-ktx:$roomVersion")
     ksp("androidx.room:room-compiler:$roomVersion")
+
+    // NEXUS Assistant: background sync and Firebase cloud memory
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
+    implementation(platform("com.google.firebase:firebase-bom:34.7.0"))
+    implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-firestore")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
 
     // Test (untuk ExampleUnitTest / ExampleInstrumentedTest bawaan template)
     testImplementation(libs.junit)

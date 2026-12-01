@@ -64,6 +64,10 @@ import com.nexus.cli.databinding.ActivityMainBinding
 import com.nexus.cli.nexusdrawer.NexusDrawerViewModel // NEXUS-DRAWER
 import com.nexus.cli.nexusdrawer.NexusShell // NEXUS-DRAWER
 import com.nexus.cli.core.ThemeManager
+import com.nexus.cli.assistant.memory.AssistantMemoryRepository
+import com.nexus.cli.assistant.sync.MemorySyncScheduler
+import com.nexus.cli.assistant.robot.NexusSpeechOutput
+import com.nexus.cli.nexusdrawer.NexusPresenceState
 import com.nexus.cli.nexusnet.NexusNetPresenter
 import com.nexus.cli.nexusnet.WifiLiveScanner
 import com.nexus.cli.nexusnet.WifiTarget
@@ -90,6 +94,9 @@ class MainActivity : AppCompatActivity(), PageActions {
     private lateinit var wifiScanner: WifiLiveScanner
     private lateinit var pagerAdapter: NexusPagerAdapter
     private lateinit var nexusVm: NexusDrawerViewModel // NEXUS-DRAWER
+    private var pushToTalkHandler: VoiceCommandHandler? = null
+    private lateinit var assistantMemoryRepository: AssistantMemoryRepository
+    private var speechOutput: NexusSpeechOutput? = null
     private val terminalAdapter = TerminalAdapter()
 
     private val clockFmt = DateTimeFormatter.ofPattern("HH:mm")
@@ -135,9 +142,7 @@ class MainActivity : AppCompatActivity(), PageActions {
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             if (hasMicPermission()) {
-                startVoiceService()
-                setMicState(true)
-                appendText("[voice] mikrofon aktif. Ucapkan \"Hey Nexus, <perintah>\".", LineType.SYSTEM)
+                beginPushToTalk()
             } else {
                 setMicState(false)
                 appendText("[voice] izin RECORD_AUDIO ditolak.", LineType.ERROR)
@@ -178,14 +183,39 @@ class MainActivity : AppCompatActivity(), PageActions {
         binding.root.setTag(R.id.nexus_theme_root, true)
         // NEXUS-DRAWER: UI lama dibungkus NexusShell (overlay), isinya tidak diubah.
         nexusVm = ViewModelProvider(this)[NexusDrawerViewModel::class.java]
+        speechOutput = NexusSpeechOutput(
+            context = this,
+            onFinished = { runOnUiThread { nexusVm.onSpeechOutputFinished() } },
+            onFailed = { runOnUiThread { nexusVm.onSpeechOutputFinished() } },
+            onMouthFrame = { frame -> runOnUiThread { nexusVm.setAmplitude(frame.openness) } }
+        )
         setContentView(createNexusRoot())
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 ThemeManager.themeFlow.collect { applySavedAppearance() }
             }
         }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var lastSpokenMessage = ""
+                nexusVm.state.collect { state ->
+                    if (state == NexusPresenceState.SPEAKING) {
+                        val text = nexusVm.message.value
+                        if (text.isNotBlank() && text != lastSpokenMessage) {
+                            lastSpokenMessage = text
+                            speechOutput?.speak(text)
+                        }
+                    } else {
+                        lastSpokenMessage = ""
+                        if (state == NexusPresenceState.LISTENING) speechOutput?.stop()
+                    }
+                }
+            }
+        }
 
         prefs = getSharedPreferences(VoiceForegroundService.PREFS_NAME, Context.MODE_PRIVATE)
+        assistantMemoryRepository = AssistantMemoryRepository(applicationContext)
+        MemorySyncScheduler.enqueue(applicationContext)
         MediaRepository.attach(this)
 
         fs = VirtualFS(this)
@@ -229,7 +259,7 @@ class MainActivity : AppCompatActivity(), PageActions {
         setContent {
             NexusShell(
                 viewModel = nexusVm,
-                onMicClick = { setMic(!prefs.getBoolean(VoiceForegroundService.KEY_MIC_ENABLED, false)) },
+                onMicClick = { togglePushToTalk() },
                 onKeyboardClick = {
                     nexusVm.close()
                     openTerminal(showKeyboard = true)
@@ -263,6 +293,11 @@ class MainActivity : AppCompatActivity(), PageActions {
     }
 
     override fun onDestroy() {
+        pushToTalkHandler?.stop()
+        pushToTalkHandler = null
+        if (::prefs.isInitialized) prefs.edit().putBoolean(VoiceForegroundService.KEY_MIC_ENABLED, false).apply()
+        speechOutput?.shutdown()
+        speechOutput = null
         NexusBus.terminalPrinter = null
         NexusBus.terminalClearer = null
         NexusBus.micToggle = null
@@ -651,36 +686,66 @@ class MainActivity : AppCompatActivity(), PageActions {
         }
         ContextCompat.registerReceiver(this, voiceReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
 
-        binding.btnMicToggle.setOnClickListener {
-            setMic(!prefs.getBoolean(VoiceForegroundService.KEY_MIC_ENABLED, false))
-        }
+        binding.btnMicToggle.setOnClickListener { togglePushToTalk() }
 
-        // Fallback boot: jika mic terakhir menyala, hidupkan lagi saat launcher terbuka.
-        if (prefs.getBoolean(VoiceForegroundService.KEY_MIC_ENABLED, false) && hasMicPermission()) {
-            startVoiceService()
-        }
+        // Push-to-talk: tidak ada auto-start mikrofon saat launcher dibuka.
+        setMicState(false)
         refreshMicIcon()
-        nexusVm.setListening(prefs.getBoolean(VoiceForegroundService.KEY_MIC_ENABLED, false)) // NEXUS-DRAWER
     }
 
     private fun setMic(enable: Boolean) {
         if (enable) {
-            if (hasMicPermission()) {
-                startVoiceService()
-                setMicState(true)
-                appendText("[voice] mikrofon aktif. Ucapkan \"Hey Nexus, <perintah>\".", LineType.SYSTEM)
-            } else {
-                val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    perms.add(Manifest.permission.POST_NOTIFICATIONS)
-                }
-                permissionLauncher.launch(perms.toTypedArray())
+            if (pushToTalkHandler == null) {
+                if (hasMicPermission()) beginPushToTalk()
+                else permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
             }
-        } else {
-            stopService(Intent(this, VoiceForegroundService::class.java))
-            setMicState(false)
-            appendText("[voice] mikrofon nonaktif.", LineType.SYSTEM)
+        } else stopPushToTalk()
+    }
+
+    private fun togglePushToTalk() {
+        if (pushToTalkHandler != null) stopPushToTalk() else if (hasMicPermission()) beginPushToTalk() else {
+            permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
         }
+    }
+
+    private fun beginPushToTalk() {
+        if (pushToTalkHandler != null) return
+        speechOutput?.stop()
+        val handler = VoiceCommandHandler(
+            context = this,
+            onHeard = { text, isFinal ->
+                if (isFinal && text.isNotBlank()) appendText("[voice] \"$text\"", LineType.SYSTEM)
+            },
+            onCommand = { command ->
+                if (shell.isAwaitingSecret) {
+                    appendText("[voice] perintah diabaikan: terminal sedang meminta password.", LineType.SYSTEM)
+                } else runCommand(command)
+            },
+            onSpeechDetected = { nexusVm.setListening(true) },
+            onFatalError = {
+                runOnUiThread {
+                    stopPushToTalk()
+                    toast("Pengenalan suara gagal atau izin mikrofon tidak tersedia")
+                }
+            },
+            continuousListening = false,
+            languageTag = "id-ID",
+            onSessionFinished = { runOnUiThread { stopPushToTalk() } },
+            onAudioLevel = { rms -> runOnUiThread { nexusVm.setAmplitude(rms) } }
+        )
+        pushToTalkHandler = handler
+        setMicState(true)
+        appendText("[voice] sesi push-to-talk aktif. Ucapkan satu perintah.", LineType.SYSTEM)
+        if (!handler.start()) {
+            stopPushToTalk()
+            toast("Speech Recognition tidak tersedia di perangkat ini")
+        }
+    }
+
+    private fun stopPushToTalk() {
+        pushToTalkHandler?.stop()
+        pushToTalkHandler = null
+        setMicState(false)
     }
 
     private fun startVoiceService() {

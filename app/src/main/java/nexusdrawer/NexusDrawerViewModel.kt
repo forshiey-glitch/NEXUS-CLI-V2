@@ -8,7 +8,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlin.random.Random
 
 class NexusDrawerViewModel : ViewModel() {
 
@@ -49,8 +48,15 @@ class NexusDrawerViewModel : ViewModel() {
     fun setListening(enabled: Boolean) {
         _isMicOn.value = enabled
         val s = _state.value
-        if (s == NexusPresenceState.THINKING || s == NexusPresenceState.SPEAKING || s == NexusPresenceState.ERROR) return
-        applyState(restingState())
+        if (enabled) {
+            // A fresh tap interrupts current TTS and moves the robot into listening mode.
+            applyState(NexusPresenceState.LISTENING)
+            return
+        }
+        if (s == NexusPresenceState.THINKING || s == NexusPresenceState.EXECUTING ||
+            s == NexusPresenceState.SPEAKING || s == NexusPresenceState.SINGING ||
+            s == NexusPresenceState.ERROR) return
+        applyState(NexusPresenceState.IDLE)
     }
 
     // ---------- Perintah shell ----------
@@ -62,7 +68,7 @@ class NexusDrawerViewModel : ViewModel() {
         } else {
             "Menjalankan ${command.take(20)}…"
         }
-        applyState(NexusPresenceState.THINKING, status)
+        applyState(NexusPresenceState.EXECUTING, status)
     }
 
     fun onCommandResult(summary: String, isError: Boolean) {
@@ -85,10 +91,18 @@ class NexusDrawerViewModel : ViewModel() {
         settleAfter((text.length * 30L + 1500L).coerceAtMost(8000L))
     }
 
-    /** Hubungkan ke RMS mikrofon asli jika ada (0..1). Selama masuk, amplitudo simulasi dilewati. */
+    /** Hubungkan ke RMS audio asli jika tersedia (0..1). Tidak ada amplitudo simulasi. */
     fun setAmplitude(value: Float) {
         lastExternalAmpMs = System.currentTimeMillis()
         _amplitude.value = value.coerceIn(0f, 1f)
+    }
+
+    /** Called when Android TTS completes; does not interrupt a newer state. */
+    fun onSpeechOutputFinished() {
+        if (_state.value != NexusPresenceState.SPEAKING) return
+        settleJob?.cancel()
+        _amplitude.value = 0f
+        applyState(restingState())
     }
 
     // ---------- Internal ----------
@@ -112,19 +126,11 @@ class NexusDrawerViewModel : ViewModel() {
     private fun updateAmplitudeLoop(s: NexusPresenceState) {
         ampJob?.cancel()
         when (s) {
-            NexusPresenceState.LISTENING, NexusPresenceState.SPEAKING -> {
-                ampJob = viewModelScope.launch {
-                    var a = 0.3f
-                    while (true) {
-                        if (System.currentTimeMillis() - lastExternalAmpMs > 300L) {
-                            a = (a * 0.5f + Random.nextFloat() * 0.5f + 0.2f).coerceIn(0.1f, 1f)
-                            _amplitude.value = if (s == NexusPresenceState.LISTENING) a * 0.8f else a
-                        }
-                        delay(90)
-                    }
-                }
+            NexusPresenceState.LISTENING, NexusPresenceState.SPEAKING, NexusPresenceState.SINGING -> {
+                // Tidak membuat amplitudo acak. Nilai hanya berubah jika sumber audio nyata mengirim RMS.
+                if (System.currentTimeMillis() - lastExternalAmpMs > 300L) _amplitude.value = 0f
             }
-            NexusPresenceState.THINKING -> _amplitude.value = 0.15f
+            NexusPresenceState.THINKING, NexusPresenceState.EXECUTING -> _amplitude.value = 0.15f
             else -> _amplitude.value = 0f
         }
     }

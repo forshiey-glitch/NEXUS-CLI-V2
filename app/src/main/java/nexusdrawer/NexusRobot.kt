@@ -1,9 +1,7 @@
 package com.nexus.cli.nexusdrawer
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -59,10 +57,6 @@ fun NexusRobot(
     val rings by inf.animateFloat(
         0f, 1f, infiniteRepeatable(tween(1700, easing = LinearEasing)), label = "rings"
     )
-    val mouth by inf.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(170, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "mouth"
-    )
 
     // Kedip acak
     val blink = remember { Animatable(0f) }
@@ -82,7 +76,7 @@ fun NexusRobot(
     val openFrac by animateFloatAsState(
         targetValue = when (state) {
             NexusPresenceState.IDLE -> 0.5f      // mata setengah
-            NexusPresenceState.THINKING -> 0.85f
+            NexusPresenceState.THINKING, NexusPresenceState.EXECUTING -> 0.85f
             else -> 1f
         },
         animationSpec = tween(260), label = "open"
@@ -112,8 +106,10 @@ fun NexusRobot(
                 drawBody(pulse, palette)
                 drawHead(palette)
                 drawEyes(state, openFrac, blink.value, listenScale, palette)
-                drawMouth(state, mouth, amp, palette)
-                if (state == NexusPresenceState.THINKING) drawParticles(orbit, pulse, palette)
+                drawMouth(state, amp, palette)
+                if (state == NexusPresenceState.THINKING || state == NexusPresenceState.EXECUTING) {
+                    drawParticles(orbit, pulse, palette)
+                }
             }
         }
     }
@@ -226,7 +222,7 @@ private fun DrawScope.drawEyes(
     }
 }
 
-private fun DrawScope.drawMouth(state: NexusPresenceState, mouth: Float, amp: Float, palette: RobotPalette) {
+private fun DrawScope.drawMouth(state: NexusPresenceState, amp: Float, palette: RobotPalette) {
     val st = Stroke(3.2f, cap = StrokeCap.Round)
     when (state) {
         NexusPresenceState.IDLE -> {
@@ -235,10 +231,10 @@ private fun DrawScope.drawMouth(state: NexusPresenceState, mouth: Float, amp: Fl
         }
         NexusPresenceState.LISTENING ->
             drawCircle(palette.accent, 4f, Offset(100f, 105f), style = Stroke(3f))
-        NexusPresenceState.THINKING ->
+        NexusPresenceState.THINKING, NexusPresenceState.EXECUTING ->
             drawLine(palette.accent, Offset(93f, 105f), Offset(107f, 105f), 3.2f, StrokeCap.Round)
-        NexusPresenceState.SPEAKING -> {
-            val h = 3f + 9f * mouth * (0.4f + 0.6f * amp)
+        NexusPresenceState.SPEAKING, NexusPresenceState.SINGING -> {
+            val h = 2.5f + 13f * amp
             drawOval(palette.accent, Offset(93f, 104f - h / 2f), Size(14f, h))
         }
         NexusPresenceState.ERROR -> {
