@@ -55,57 +55,20 @@ object ThemeManager {
     )
 
     private val themes = mapOf(
-        "cyberpunk" to ThemeConfig(
-            name = "cyberpunk",
-            background = Color.rgb(8, 13, 28),
-            backgroundSecondary = Color.rgb(17, 25, 47),
-            surface = Color.rgb(25, 36, 61),
-            accent = Color.rgb(0, 229, 255),
-            textPrimary = Color.rgb(242, 247, 255),
-            textSecondary = Color.rgb(155, 174, 202),
-            error = Color.rgb(255, 91, 110),
-            isLight = false
-        ),
-
-        "debian" to ThemeConfig(
-            name = "debian",
-            background = Color.rgb(29, 15, 29),
-            backgroundSecondary = Color.rgb(47, 25, 45),
-            surface = Color.rgb(62, 34, 57),
-            accent = Color.rgb(215, 10, 83),
-            textPrimary = Color.rgb(255, 241, 247),
-            textSecondary = Color.rgb(205, 169, 190),
-            error = Color.rgb(255, 105, 105),
-            isLight = false
-        ),
-
-        "matrix" to ThemeConfig(
-            name = "matrix",
-            background = Color.rgb(2, 12, 6),
-            backgroundSecondary = Color.rgb(5, 24, 12),
-            surface = Color.rgb(9, 35, 19),
-            accent = Color.rgb(0, 230, 118),
-            textPrimary = Color.rgb(220, 255, 229),
-            textSecondary = Color.rgb(126, 190, 145),
-            error = Color.rgb(255, 83, 83),
-            isLight = false
-        ),
-
-        "light" to ThemeConfig(
-            name = "light",
-            background = Color.rgb(245, 247, 252),
-            backgroundSecondary = Color.rgb(232, 237, 247),
-            surface = Color.rgb(255, 255, 255),
-            accent = Color.rgb(66, 87, 178),
-            textPrimary = Color.rgb(25, 32, 51),
-            textSecondary = Color.rgb(101, 112, 133),
-            error = Color.rgb(195, 35, 55),
-            isLight = true
-        )
+        "midnight" to ThemeConfig("midnight", Color.rgb(16, 19, 28), Color.rgb(25, 30, 43), Color.rgb(35, 41, 57), Color.rgb(135, 152, 201), Color.rgb(229, 233, 242), Color.rgb(165, 174, 193), Color.rgb(205, 105, 115), false),
+        "graphite" to ThemeConfig("graphite", Color.rgb(20, 22, 27), Color.rgb(30, 33, 40), Color.rgb(42, 46, 55), Color.rgb(176, 181, 190), Color.rgb(235, 237, 241), Color.rgb(169, 175, 185), Color.rgb(205, 105, 115), false),
+        "ocean" to ThemeConfig("ocean", Color.rgb(14, 23, 32), Color.rgb(22, 35, 47), Color.rgb(31, 47, 61), Color.rgb(120, 169, 162), Color.rgb(230, 238, 240), Color.rgb(164, 184, 190), Color.rgb(205, 105, 115), false),
+        "sage" to ThemeConfig("sage", Color.rgb(20, 25, 23), Color.rgb(30, 38, 34), Color.rgb(42, 51, 46), Color.rgb(145, 167, 125), Color.rgb(232, 238, 230), Color.rgb(174, 187, 170), Color.rgb(205, 105, 115), false),
+        "plum" to ThemeConfig("plum", Color.rgb(27, 22, 31), Color.rgb(39, 31, 45), Color.rgb(52, 42, 59), Color.rgb(181, 143, 165), Color.rgb(241, 233, 240), Color.rgb(190, 174, 190), Color.rgb(205, 105, 115), false),
+        "light" to ThemeConfig("light", Color.rgb(245, 247, 250), Color.rgb(235, 238, 244), Color.rgb(255, 255, 255), Color.rgb(91, 111, 164), Color.rgb(31, 37, 49), Color.rgb(103, 112, 128), Color.rgb(185, 65, 75), true),
+        // Backward-compatible aliases for previously saved theme names.
+        "cyberpunk" to ThemeConfig("cyberpunk", Color.rgb(16, 19, 28), Color.rgb(25, 30, 43), Color.rgb(35, 41, 57), Color.rgb(135, 152, 201), Color.rgb(229, 233, 242), Color.rgb(165, 174, 193), Color.rgb(205, 105, 115), false),
+        "debian" to ThemeConfig("debian", Color.rgb(27, 22, 31), Color.rgb(39, 31, 45), Color.rgb(52, 42, 59), Color.rgb(181, 143, 165), Color.rgb(241, 233, 240), Color.rgb(190, 174, 190), Color.rgb(205, 105, 115), false),
+        "matrix" to ThemeConfig("matrix", Color.rgb(20, 25, 23), Color.rgb(30, 38, 34), Color.rgb(42, 51, 46), Color.rgb(145, 167, 125), Color.rgb(232, 238, 230), Color.rgb(174, 187, 170), Color.rgb(205, 105, 115), false)
     )
 
     private val _themeFlow = MutableStateFlow<ThemeConfig>(
-        themes["cyberpunk"]!!
+        themes["midnight"]!!
     )
     val themeFlow: StateFlow<ThemeConfig> = _themeFlow.asStateFlow()
 
@@ -148,11 +111,11 @@ object ThemeManager {
 
     fun getTheme(context: Context): ThemeConfig {
         val name = preferences(context)
-            .getString(KEY_THEME, "cyberpunk")
-            ?: "cyberpunk"
+            .getString(KEY_THEME, "midnight")
+            ?: "midnight"
 
         return themes[name.lowercase()]
-            ?: themes.getValue("cyberpunk")
+            ?: themes.getValue("midnight")
     }
 
     fun getTheme(context: Context, name: String): ThemeConfig? {
