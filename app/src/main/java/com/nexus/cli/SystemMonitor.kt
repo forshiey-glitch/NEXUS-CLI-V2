@@ -114,24 +114,17 @@ class SystemMonitor(private val context: Context) {
 
     private fun registerNetworkCallback() {
         try {
+            // Use the no-argument callback constructor, available since API 21.
+            // Android 12+ may redact WifiInfo without location permission; the
+            // legacy SSID fallback below handles devices where callback data is absent.
             val cb: ConnectivityManager.NetworkCallback =
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    object : ConnectivityManager.NetworkCallback(
-                        ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO
-                    ) {
-                        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                            callbackSsid = (caps.transportInfo as? WifiInfo)?.ssid?.let { cleanSsid(it) }
-                        }
-
-                        override fun onLost(network: Network) {
-                            callbackSsid = null
-                        }
+                object : ConnectivityManager.NetworkCallback() {
+                    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                        callbackSsid = (caps.transportInfo as? WifiInfo)?.ssid?.let { cleanSsid(it) }
                     }
-                } else {
-                    object : ConnectivityManager.NetworkCallback() {
-                        override fun onLost(network: Network) {
-                            callbackSsid = null
-                        }
+
+                    override fun onLost(network: Network) {
+                        callbackSsid = null
                     }
                 }
             connectivity.registerDefaultNetworkCallback(cb)

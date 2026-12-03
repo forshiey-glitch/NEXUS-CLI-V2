@@ -30,7 +30,6 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
-import android.text.method.PasswordTransformationMethod
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup // NEXUS-DRAWER
@@ -39,7 +38,6 @@ import android.view.animation.LinearInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.ImageView
-import android.widget.EditText
 import android.widget.TextView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -50,6 +48,7 @@ import androidx.annotation.DrawableRes
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.layout.fillMaxSize // NEXUS-DRAWER
 import androidx.compose.runtime.Composable // NEXUS-DRAWER
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.Modifier // NEXUS-DRAWER
 import androidx.compose.ui.platform.ComposeView // NEXUS-DRAWER
 import androidx.compose.ui.viewinterop.AndroidView // NEXUS-DRAWER
@@ -57,10 +56,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider // NEXUS-DRAWER
 import androidx.lifecycle.lifecycleScope
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.viewpager2.widget.ViewPager2
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.imageview.ShapeableImageView
 import com.google.android.material.shape.RelativeCornerSize
 import com.nexus.cli.databinding.ActivityMainBinding
@@ -100,8 +99,10 @@ class MainActivity : AppCompatActivity(), PageActions {
     private lateinit var nexusVm: NexusDrawerViewModel // NEXUS-DRAWER
     private var pushToTalkHandler: VoiceCommandHandler? = null
     private lateinit var assistantMemoryRepository: AssistantMemoryRepository
+    private val cloudAccountEmail = mutableStateOf<String?>(null)
     private var speechOutput: NexusSpeechOutput? = null
     private val terminalAdapter = TerminalAdapter()
+    private val terminalUiLines = mutableStateListOf<TerminalLine>()
 
     private val clockFmt = DateTimeFormatter.ofPattern("HH:mm")
 
@@ -120,14 +121,11 @@ class MainActivity : AppCompatActivity(), PageActions {
     private val voiceReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
-                VoiceForegroundService.ACTION_MIC_OFF -> {
-                    setMicState(false)
-                    appendText("[voice] mikrofon dimatikan (idle timeout / dihentikan).", LineType.SYSTEM)
-                }
+                VoiceForegroundService.ACTION_MIC_OFF -> setMicState(false)
                 VoiceForegroundService.ACTION_VOICE_HEARD -> {
                     val text = intent.getStringExtra(VoiceForegroundService.EXTRA_TEXT).orEmpty()
                     val isFinal = intent.getBooleanExtra(VoiceForegroundService.EXTRA_FINAL, false)
-                    appendText(if (isFinal) "[voice] \"$text\"" else "[voice~] $text", LineType.SYSTEM)
+                    if (isFinal && text.isNotBlank()) nexusVm.say("Aku mendengar: $text", NexusPresenceState.THINKING)
                 }
                 VoiceForegroundService.ACTION_VOICE_COMMAND -> {
                     val cmd = intent.getStringExtra(VoiceForegroundService.EXTRA_COMMAND).orEmpty()
@@ -136,7 +134,7 @@ class MainActivity : AppCompatActivity(), PageActions {
                         appendText("[voice] perintah suara diabaikan: terminal menunggu password.", LineType.SYSTEM)
                     } else if (cmd.isNotBlank()) {
                         // Tidak memindahkan halaman: perintah suara berjalan di latar belakang.
-                        runCommand(cmd)
+                        runVoiceCommand(cmd)
                     }
                 }
             }
@@ -185,6 +183,9 @@ class MainActivity : AppCompatActivity(), PageActions {
         ThemeManager.initialize(this)
         binding = ActivityMainBinding.inflate(layoutInflater)
         binding.root.setTag(R.id.nexus_theme_root, true)
+        // Inisialisasi adapter legacy karena loop status/cuaca/media masih memanggilnya.
+        // UI yang ditampilkan tetap Compose melalui createNexusRoot(); ViewPager ini tidak dipasang.
+        setupPager()
         // NEXUS-DRAWER: UI lama dibungkus NexusShell (overlay), isinya tidak diubah.
         nexusVm = ViewModelProvider(this)[NexusDrawerViewModel::class.java]
         speechOutput = NexusSpeechOutput(
@@ -219,6 +220,7 @@ class MainActivity : AppCompatActivity(), PageActions {
 
         prefs = getSharedPreferences(VoiceForegroundService.PREFS_NAME, Context.MODE_PRIVATE)
         assistantMemoryRepository = AssistantMemoryRepository(applicationContext)
+        cloudAccountEmail.value = FirebaseAccountRepository(applicationContext).currentUser?.email
         MemorySyncScheduler.enqueue(applicationContext)
         MediaRepository.attach(this)
 
@@ -237,10 +239,8 @@ class MainActivity : AppCompatActivity(), PageActions {
         // Callback dipanggil dari thread background -> wajib pindah ke main thread.
         shell.nexusNet.onNeedLocationPermission = { runOnUiThread { requestLabPermissions() } }
 
-        setupPager()
         setupTerminalBus()
         setupMic()
-        setupBackHandler()
         askLocationForSsidOnce()
 
         startClockLoop()
@@ -264,37 +264,49 @@ class MainActivity : AppCompatActivity(), PageActions {
             NexusShell(
                 viewModel = nexusVm,
                 onMicClick = { togglePushToTalk() },
-                onAccountClick = { showCloudAccountDialog() },
-                onKeyboardClick = {
-                    nexusVm.close()
-                    openTerminal(showKeyboard = true)
+                onCommand = { command -> runCommand(command, ::shell.isInitialized && shell.isAwaitingSecret) },
+                onAccountAuth = { email, password, register ->
+                    lifecycleScope.launch {
+                        val accounts = FirebaseAccountRepository(applicationContext)
+                        runCatching {
+                            if (register) accounts.register(email, password) else accounts.signIn(email, password)
+                        }.onSuccess { user ->
+                            cloudAccountEmail.value = user.email
+                            toast(if (register) "Akun berhasil dibuat." else "Login berhasil.")
+                        }.onFailure { error -> toast("Autentikasi gagal: ${error.message}") }
+                    }
                 },
-                onSettingsClick = {
-                    nexusVm.close()
-                    if (!apps.start(Intent(Settings.ACTION_SETTINGS))) toast("Pengaturan tidak bisa dibuka")
+                onAccountAttach = {
+                    lifecycleScope.launch {
+                        runCatching { assistantMemoryRepository.attachDeviceMemoriesToCurrentAccount() }
+                            .onSuccess { toast("Memori lokal terpilih ditautkan ke akun.") }
+                            .onFailure { toast("Gagal menautkan memori: ${it.message}") }
+                    }
+                },
+                onAccountLogout = {
+                    FirebaseAccountRepository(applicationContext).signOut()
+                    cloudAccountEmail.value = null
+                    toast("Logout berhasil. Memori lokal tetap di perangkat.")
+                },
+                accountEmail = cloudAccountEmail.value,
+                cloudAvailable = FirebaseAccountRepository(applicationContext).isAvailable,
+                lines = terminalUiLines,
+                prompt = if (::fs.isInitialized) fs.prompt() else "nexus$",
+                awaitingSecret = ::shell.isInitialized && shell.isAwaitingSecret,
+                onOpenSystemSettings = {
+                    runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                        .onFailure { toast("Pengaturan Android tidak bisa dibuka.") }
                 }
-            ) { ExistingContent() }
+            )
         }
     }
 
-    /** UI lama (status bar + ViewPager2 Dashboard/Terminal) apa adanya. */
-    @Composable
-    private fun ExistingContent() {
-        AndroidView(
-            factory = {
-                (binding.root.parent as? ViewGroup)?.removeView(binding.root)
-                binding.root
-            },
-            modifier = Modifier.fillMaxSize()
-        )
-    }
 
     override fun onResume() {
         super.onResume()
         applySavedAppearance()
         MediaRepository.refresh(this)
         refreshMicIcon()
-        promptDefaultLauncherIfNeeded()
     }
 
     override fun onDestroy() {
@@ -316,30 +328,6 @@ class MainActivity : AppCompatActivity(), PageActions {
     }
 
     // ---------- Launcher default (pengganti paksaan LockTask) ----------
-
-    @Suppress("DEPRECATION")
-    private fun isDefaultLauncher(): Boolean {
-        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val info = packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)
-        return info?.activityInfo?.packageName == packageName
-    }
-
-    private fun promptDefaultLauncherIfNeeded() {
-        if (launcherPromptShown || isDefaultLauncher()) return
-        launcherPromptShown = true
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Set as Default Launcher")
-            .setMessage("NEXUS-CLI belum menjadi launcher default. Buka pengaturan sekarang?")
-            .setPositiveButton("Buka Pengaturan") { _, _ -> openHomeSettings() }
-            .setNegativeButton("Nanti", null)
-            .show()
-    }
-
-    private fun openHomeSettings() {
-        val ok = apps.start(Intent(Settings.ACTION_HOME_SETTINGS)) ||
-                apps.start(Intent(Settings.ACTION_SETTINGS))
-        if (!ok) toast("Pengaturan launcher tidak bisa dibuka")
-    }
 
     // ---------- Pager (2 halaman: Dashboard, Terminal) ----------
 
@@ -385,13 +373,12 @@ class MainActivity : AppCompatActivity(), PageActions {
 
     private fun setupTerminalBus() {
         NexusBus.terminalPrinter = { text -> runOnUiThread { appendText(text) } }
-        NexusBus.terminalClearer = { runOnUiThread { terminalAdapter.clear() } }
+        NexusBus.terminalClearer = { runOnUiThread { terminalAdapter.clear(); terminalUiLines.clear() } }
 
-        terminalAdapter.add(
-            listOf(TerminalLine("NEXUS-CLI v2.0 — ketik 'help' untuk daftar perintah.", LineType.SYSTEM))
-        )
+        val welcome = TerminalLine("NEXUS-CLI v2.0 — ketik 'help' untuk daftar perintah.", LineType.SYSTEM)
+        terminalAdapter.add(listOf(welcome))
+        terminalUiLines.add(welcome)
 
-        binding.btnOpenTerminal.setOnClickListener { openTerminal(showKeyboard = true) }
     }
 
     /** Dipanggil adapter setiap kali halaman terminal dibuat (idempotent). */
@@ -473,11 +460,28 @@ class MainActivity : AppCompatActivity(), PageActions {
             } catch (e: Exception) {
                 ShellResult.error("shell: ${e.message ?: e.javaClass.simpleName}")
             }
-            if (result.clear) terminalAdapter.clear()
+            if (result.clear) { terminalAdapter.clear(); terminalUiLines.clear() }
             appendLines(result.lines)
             terminalViews?.prompt?.text = fs.prompt()
             applyInputMode()
             if (result.exit) exitNexus()
+        }
+    }
+
+    /** Perintah suara memakai shell yang sama, tetapi hasilnya ditampilkan oleh robot/TTS,
+     * bukan ditulis ke riwayat Terminal. */
+    private fun runVoiceCommand(line: String) {
+        if (line.isBlank()) return
+        lifecycleScope.launch {
+            try {
+                val result = shell.execute(line)
+                if (result.exit) runOnUiThread { exitNexus() }
+                if (shell.isAwaitingSecret) {
+                    nexusVm.say("NEXUS-NET sedang menunggu kata sandi. Masukkan melalui halaman Terminal.", NexusPresenceState.ERROR)
+                }
+            } catch (e: Exception) {
+                nexusVm.say("Perintah gagal: ${e.message ?: e.javaClass.simpleName}", NexusPresenceState.ERROR)
+            }
         }
     }
 
@@ -494,6 +498,8 @@ class MainActivity : AppCompatActivity(), PageActions {
     private fun appendLines(lines: List<TerminalLine>) {
         if (lines.isEmpty()) return
         terminalAdapter.add(lines)
+        terminalUiLines.addAll(lines)
+        if (terminalUiLines.size > 600) terminalUiLines.removeRange(0, terminalUiLines.size - 600)
         terminalViews?.recycler?.scrollToPosition(terminalAdapter.itemCount - 1)
     }
 
@@ -521,8 +527,10 @@ class MainActivity : AppCompatActivity(), PageActions {
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        // POST_NOTIFICATIONS was introduced in API 33. Use its platform
+        // permission name so this source also compiles with older SDK stubs.
+        if (Build.VERSION.SDK_INT >= 33) {
+            perms.add("android.permission.POST_NOTIFICATIONS")
         }
         labPermissionLauncher.launch(perms.toTypedArray())
     }
@@ -534,15 +542,10 @@ class MainActivity : AppCompatActivity(), PageActions {
      */
     override fun onWifiSelected(target: WifiTarget) {
         if (shell.isAwaitingSecret) {
-            openTerminal(showKeyboard = true)
-            appendText(
-                "[nexus-net] masih menunggu password jaringan sebelumnya. Ketik password atau 'cancel'.",
-                LineType.SYSTEM
-            )
+            appendText("[nexus-net] masih menunggu password jaringan sebelumnya. Masukkan password di Terminal atau ketik 'cancel'.", LineType.SYSTEM)
             return
         }
         NexusNetPresenter.selectTarget(target)
-        openTerminal(showKeyboard = true)
         appendText("[nexus-net] target dipilih: ${NexusNetPresenter.label(target)}", LineType.SYSTEM)
         runCommand("nexus-net connect")
     }
@@ -698,81 +701,6 @@ class MainActivity : AppCompatActivity(), PageActions {
         refreshMicIcon()
     }
 
-    private fun showCloudAccountDialog() {
-        val accounts = FirebaseAccountRepository(applicationContext)
-        if (!accounts.isAvailable) {
-            toast("Firebase belum dikonfigurasi. Periksa local.properties dan Firebase Console.")
-            return
-        }
-
-        val signedIn = accounts.currentUser
-        if (signedIn != null) {
-            MaterialAlertDialogBuilder(this)
-                .setTitle("Akun NEXUS Cloud")
-                .setMessage("Login sebagai ${signedIn.email ?: signedIn.uid}\n\nMemori baru yang ditautkan ke akun ini dapat disinkronkan melalui Firestore.")
-                .setPositiveButton("Logout") { _, _ ->
-                    accounts.signOut()
-                    toast("Berhasil logout. Memori lokal tetap tersimpan di perangkat.")
-                }
-                .setNeutralButton("Hubungkan memori lokal") { _, _ ->
-                    lifecycleScope.launch {
-                        runCatching { assistantMemoryRepository.attachDeviceMemoriesToCurrentAccount() }
-                            .onSuccess { toast("Memori lokal ditautkan ke akun dan antrean sinkronisasi dibuat.") }
-                            .onFailure { toast("Gagal menghubungkan memori: ${it.message}") }
-                    }
-                }
-                .setNegativeButton("Tutup", null)
-                .show()
-            return
-        }
-
-        val form = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 12, 48, 0)
-        }
-        val email = EditText(this).apply {
-            hint = "Email"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-        }
-        val password = EditText(this).apply {
-            hint = "Password (minimal 8 karakter)"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            transformationMethod = PasswordTransformationMethod.getInstance()
-        }
-        form.addView(email, LinearLayout.LayoutParams(-1, -2))
-        form.addView(password, LinearLayout.LayoutParams(-1, -2))
-        MaterialAlertDialogBuilder(this)
-            .setTitle("NEXUS Cloud Account")
-            .setMessage("Login atau buat akun untuk mengaktifkan sinkronisasi memori cloud. Password hanya dikirim ke Firebase Authentication dan tidak disimpan oleh NEXUS.")
-            .setView(form)
-            .setPositiveButton("Login", null)
-            .setNeutralButton("Daftar", null)
-            .setNegativeButton("Batal", null)
-            .create().also { dialog ->
-                dialog.setOnShowListener {
-                    dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        val mail = email.text.toString().trim()
-                        val pass = password.text.toString()
-                        lifecycleScope.launch {
-                            runCatching { accounts.signIn(mail, pass) }
-                                .onSuccess { dialog.dismiss(); toast("Login berhasil. Sinkronisasi memori dijadwalkan.") }
-                                .onFailure { toast("Login gagal: ${it.message}") }
-                        }
-                    }
-                    dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                        val mail = email.text.toString().trim()
-                        val pass = password.text.toString()
-                        lifecycleScope.launch {
-                            runCatching { accounts.register(mail, pass) }
-                                .onSuccess { dialog.dismiss(); toast("Akun dibuat. Sinkronisasi memori dijadwalkan.") }
-                                .onFailure { toast("Pendaftaran gagal: ${it.message}") }
-                        }
-                    }
-                }
-                dialog.show()
-            }
-    }
-
     private fun setMic(enable: Boolean) {
         if (enable) {
             if (pushToTalkHandler == null) {
@@ -794,12 +722,12 @@ class MainActivity : AppCompatActivity(), PageActions {
         val handler = VoiceCommandHandler(
             context = this,
             onHeard = { text, isFinal ->
-                if (isFinal && text.isNotBlank()) appendText("[voice] \"$text\"", LineType.SYSTEM)
+                if (isFinal && text.isNotBlank()) nexusVm.say("Aku mendengar: $text", NexusPresenceState.THINKING)
             },
             onCommand = { command ->
                 if (shell.isAwaitingSecret) {
                     appendText("[voice] perintah diabaikan: terminal sedang meminta password.", LineType.SYSTEM)
-                } else runCommand(command)
+                } else runVoiceCommand(command)
             },
             onSpeechDetected = { nexusVm.setListening(true) },
             onFatalError = {
@@ -815,7 +743,6 @@ class MainActivity : AppCompatActivity(), PageActions {
         )
         pushToTalkHandler = handler
         setMicState(true)
-        appendText("[voice] sesi push-to-talk aktif. Ucapkan satu perintah.", LineType.SYSTEM)
         if (!handler.start()) {
             stopPushToTalk()
             toast("Speech Recognition tidak tersedia di perangkat ini")

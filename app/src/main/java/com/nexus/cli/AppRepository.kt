@@ -23,15 +23,11 @@ class AppRepository(
         Context.MODE_PRIVATE
     )
 
+    @Suppress("DEPRECATION")
     private fun installedApplications(): List<ApplicationInfo> {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.getInstalledApplications(
-                PackageManager.ApplicationInfoFlags.of(PackageManager.GET_META_DATA.toLong())
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            pm.getInstalledApplications(PackageManager.GET_META_DATA)
-        }
+        // GET_META_DATA overload is supported on Android 11+ and avoids requiring
+        // the API 33 ApplicationInfoFlags class at compile time.
+        return pm.getInstalledApplications(PackageManager.GET_META_DATA)
     }
 
     private fun launchIntentFor(packageName: String): Intent? {
