@@ -33,54 +33,66 @@ fun TerminalWorkspace(
     prompt: String,
     awaitingSecret: Boolean,
     onSubmit: (String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    fullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {}
 ) {
     val scheme = MaterialTheme.colorScheme
     var command by remember { mutableStateOf("") }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     // Keluaran NEXUS-NET dikelola di halaman jaringan, bukan dicampur ke terminal.
-    val terminalLines = remember(lines) {
-        lines.filterNot { line ->
-            val value = line.text.lowercase()
-            value.contains("nexus-net") || value.contains("[wifi]") || value.contains("[network]") || value.contains("nexus net") || value.contains("[voice]") || value.contains("[voice~]")
-        }
-    }
-    LaunchedEffect(terminalLines.size) {
-        if (terminalLines.isNotEmpty()) listState.animateScrollToItem(terminalLines.lastIndex)
+    // Batasi tampilan ke 1.000 baris terakhir agar output panjang tidak membuat UI berat.
+    val terminalLines = lines.asSequence().filterNot { line ->
+        val value = line.text.lowercase()
+        value.contains("nexus-net") || value.contains("[wifi]") || value.contains("[network]") || value.contains("nexus net") || value.contains("[voice]") || value.contains("[voice~]")
+    }.toList().takeLast(600)
+    LaunchedEffect(terminalLines.size, terminalLines.lastOrNull()) {
+        if (terminalLines.isNotEmpty()) listState.scrollToItem(terminalLines.lastIndex)
     }
 
-    Column(Modifier.fillMaxSize().background(scheme.background).padding(horizontal = 18.dp, vertical = 12.dp)) {
-        Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("TERMINAL", color = scheme.onBackground, fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                Text("NEXUS LOCAL SHELL", color = scheme.onSurfaceVariant, fontSize = 9.sp, letterSpacing = 1.1.sp)
+    Column(
+        Modifier.fillMaxSize().background(scheme.background)
+            .padding(if (fullscreen) 0.dp else 18.dp)
+    ) {
+        if (!fullscreen) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("TERMINAL", color = scheme.onBackground, fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                    Text("NEXUS LOCAL SHELL", color = scheme.onSurfaceVariant, fontSize = 9.sp, letterSpacing = 1.1.sp)
+                }
+                TextButton(onClick = onToggleFullscreen) { Text("FULLSCREEN") }
+                TextButton(onClick = onBack) { Text("KEMBALI") }
             }
-            TextButton(onClick = onBack) { Text("KEMBALI") }
+        } else {
+            Row(Modifier.fillMaxWidth().height(30.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onToggleFullscreen, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("EXIT FULLSCREEN", fontSize = 9.sp) }
+                TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("CLOSE", fontSize = 9.sp) }
+            }
         }
         Column(
             Modifier.weight(1f).fillMaxWidth()
-                .background(Color(0xFF0B1018), RoundedCornerShape(16.dp))
-                .border(1.dp, scheme.outline.copy(alpha = .35f), RoundedCornerShape(16.dp))
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .background(scheme.surface, if (fullscreen) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp))
+                .border(if (fullscreen) 0.dp else 1.dp, scheme.outline.copy(alpha = .35f), if (fullscreen) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp))
+                .padding(if (fullscreen) 12.dp else 14.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
-                Box(Modifier.size(7.dp).background(Color(0xFF72D6A0), CircleShape))
-                Text("  SESSION OUTPUT", color = Color(0xFF91A0B4), fontSize = 9.sp, letterSpacing = 1.1.sp)
+                Box(Modifier.size(7.dp).background(scheme.primary, CircleShape))
+                Text("  SESSION OUTPUT", color = scheme.onSurfaceVariant, fontSize = 9.sp, letterSpacing = 1.1.sp)
                 Spacer(Modifier.weight(1f))
-                Text("${terminalLines.size} lines", color = Color(0xFF66758A), fontSize = 9.sp)
+                Text("${terminalLines.size} lines", color = scheme.onSurfaceVariant, fontSize = 9.sp)
             }
-            HorizontalDivider(color = Color(0xFF263142))
+            HorizontalDivider(color = scheme.outline.copy(alpha = .35f))
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 9.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                itemsIndexed(terminalLines) { _, line ->
+                itemsIndexed(terminalLines, key = { index, line -> "${index}_${line.type}_${line.text.hashCode()}" }) { _, line ->
                     val color = when (line.type) {
-                        LineType.INPUT -> Color(0xFF8CC8FF)
-                        LineType.ERROR -> Color(0xFFFF8585)
-                        LineType.SYSTEM -> Color(0xFF9BD6B1)
-                        LineType.OUTPUT -> Color(0xFFD6DEE8)
+                        LineType.INPUT -> scheme.primary
+                        LineType.ERROR -> scheme.error
+                        LineType.SYSTEM -> scheme.tertiary
+                        LineType.OUTPUT -> scheme.onSurface
                     }
                     Text(line.text, color = color, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 16.sp)
                 }
@@ -88,8 +100,8 @@ fun TerminalWorkspace(
         }
         Spacer(Modifier.height(9.dp))
         Row(
-            Modifier.fillMaxWidth().background(scheme.surface, RoundedCornerShape(14.dp))
-                .border(1.dp, scheme.outline.copy(alpha = .35f), RoundedCornerShape(14.dp)).padding(10.dp),
+            Modifier.fillMaxWidth().background(scheme.surfaceVariant, RoundedCornerShape(if (fullscreen) 0.dp else 14.dp))
+                .border(if (fullscreen) 0.dp else 1.dp, scheme.outline.copy(alpha = .35f), RoundedCornerShape(if (fullscreen) 0.dp else 14.dp)).padding(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {

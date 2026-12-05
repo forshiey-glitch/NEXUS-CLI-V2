@@ -61,6 +61,11 @@ object ThemeManager {
         "sage" to ThemeConfig("sage", Color.rgb(20, 25, 23), Color.rgb(30, 38, 34), Color.rgb(42, 51, 46), Color.rgb(145, 167, 125), Color.rgb(232, 238, 230), Color.rgb(174, 187, 170), Color.rgb(205, 105, 115), false),
         "plum" to ThemeConfig("plum", Color.rgb(27, 22, 31), Color.rgb(39, 31, 45), Color.rgb(52, 42, 59), Color.rgb(181, 143, 165), Color.rgb(241, 233, 240), Color.rgb(190, 174, 190), Color.rgb(205, 105, 115), false),
         "light" to ThemeConfig("light", Color.rgb(245, 247, 250), Color.rgb(235, 238, 244), Color.rgb(255, 255, 255), Color.rgb(91, 111, 164), Color.rgb(31, 37, 49), Color.rgb(103, 112, 128), Color.rgb(185, 65, 75), true),
+        "obsidian" to ThemeConfig("obsidian", Color.rgb(12, 14, 18), Color.rgb(21, 24, 30), Color.rgb(31, 35, 43), Color.rgb(140, 154, 168), Color.rgb(232, 236, 241), Color.rgb(157, 166, 178), Color.rgb(205, 105, 115), false),
+        "aurora" to ThemeConfig("aurora", Color.rgb(17, 23, 31), Color.rgb(26, 35, 46), Color.rgb(38, 49, 62), Color.rgb(141, 167, 189), Color.rgb(232, 239, 245), Color.rgb(168, 185, 199), Color.rgb(205, 105, 115), false),
+        "ember" to ThemeConfig("ember", Color.rgb(28, 23, 21), Color.rgb(41, 33, 29), Color.rgb(55, 44, 38), Color.rgb(181, 142, 121), Color.rgb(242, 235, 229), Color.rgb(192, 174, 162), Color.rgb(205, 105, 115), false),
+        "arctic" to ThemeConfig("arctic", Color.rgb(18, 25, 31), Color.rgb(27, 37, 45), Color.rgb(39, 52, 62), Color.rgb(138, 175, 192), Color.rgb(232, 241, 245), Color.rgb(169, 190, 200), Color.rgb(205, 105, 115), false),
+        "dusk" to ThemeConfig("dusk", Color.rgb(25, 23, 32), Color.rgb(37, 34, 47), Color.rgb(51, 46, 63), Color.rgb(166, 154, 191), Color.rgb(239, 236, 246), Color.rgb(188, 180, 204), Color.rgb(205, 105, 115), false),
         // Backward-compatible aliases for previously saved theme names.
         "cyberpunk" to ThemeConfig("cyberpunk", Color.rgb(16, 19, 28), Color.rgb(25, 30, 43), Color.rgb(35, 41, 57), Color.rgb(135, 152, 201), Color.rgb(229, 233, 242), Color.rgb(165, 174, 193), Color.rgb(205, 105, 115), false),
         "debian" to ThemeConfig("debian", Color.rgb(27, 22, 31), Color.rgb(39, 31, 45), Color.rgb(52, 42, 59), Color.rgb(181, 143, 165), Color.rgb(241, 233, 240), Color.rgb(190, 174, 190), Color.rgb(205, 105, 115), false),

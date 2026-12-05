@@ -79,9 +79,9 @@ class WeatherRepository(
     }
 
     companion object {
-        const val DEFAULT_CITY = "Jakarta"
-        const val DEFAULT_LAT = -6.2088
-        const val DEFAULT_LON = 106.8456
+        const val DEFAULT_CITY = "Batu"
+        const val DEFAULT_LAT = -7.8672
+        const val DEFAULT_LON = 112.5239
 
         fun describe(code: Int): String = when (code) {
             0 -> "Cerah"

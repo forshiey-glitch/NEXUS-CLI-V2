@@ -98,6 +98,22 @@ class MainActivity : AppCompatActivity(), PageActions {
     private lateinit var pagerAdapter: NexusPagerAdapter
     private lateinit var nexusVm: NexusDrawerViewModel // NEXUS-DRAWER
     private var pushToTalkHandler: VoiceCommandHandler? = null
+    private lateinit var nowPlayingNotifier: NexusNowPlayingNotifier
+    private var assistantVisible = false
+    private var assistantAwaitCommand = false
+    private val assistantHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val nexusWakeRegex = Regex("""\\b(?:hey\\s+nexus|nexus)\\b[\\s,.:;!?-]*(.*)""", RegexOption.IGNORE_CASE)
+
+    // Tombol notifikasi "Sedang diputar" (prev / play-pause / next).
+    private val nowPlayingReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.getStringExtra(NexusNowPlayingNotifier.EXTRA_CODE)) {
+                "prev" -> MediaRepository.previous()
+                "next" -> MediaRepository.next()
+                "toggle" -> MediaRepository.playPause()
+            }
+        }
+    }
     private lateinit var assistantMemoryRepository: AssistantMemoryRepository
     private val cloudAccountEmail = mutableStateOf<String?>(null)
     private var speechOutput: NexusSpeechOutput? = null
@@ -190,7 +206,7 @@ class MainActivity : AppCompatActivity(), PageActions {
         nexusVm = ViewModelProvider(this)[NexusDrawerViewModel::class.java]
         speechOutput = NexusSpeechOutput(
             context = this,
-            onFinished = { runOnUiThread { nexusVm.onSpeechOutputFinished() } },
+            onFinished = { runOnUiThread { nexusVm.onSpeechOutputFinished(); resumeAssistantListening() } },
             onFailed = { runOnUiThread { nexusVm.onSpeechOutputFinished() } },
             onMouthFrame = { frame -> runOnUiThread { nexusVm.setAmplitude(frame.openness) } }
         )
@@ -223,6 +239,15 @@ class MainActivity : AppCompatActivity(), PageActions {
         cloudAccountEmail.value = FirebaseAccountRepository(applicationContext).currentUser?.email
         MemorySyncScheduler.enqueue(applicationContext)
         MediaRepository.attach(this)
+        nowPlayingNotifier = NexusNowPlayingNotifier(this)
+        ContextCompat.registerReceiver(
+            this, nowPlayingReceiver, IntentFilter(NexusNowPlayingNotifier.ACTION_MEDIA), ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            ssidPermissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+        }
 
         fs = VirtualFS(this)
         apps = AppRepository(this) { releaseKiosk() }
@@ -243,8 +268,8 @@ class MainActivity : AppCompatActivity(), PageActions {
         setupMic()
         askLocationForSsidOnce()
 
-        startClockLoop()
-        startMetricsLoop()
+        // UI Compose memiliki jam sendiri. Loop ViewPager lama tidak dipakai dan sengaja tidak dijalankan.
+        // startClockLoop() dan startMetricsLoop() hanya memperbarui view legacy yang tidak ditampilkan.
         startWeatherLoop()
         startMediaCollector()
         startWifiLoop()
@@ -290,6 +315,7 @@ class MainActivity : AppCompatActivity(), PageActions {
                 },
                 accountEmail = cloudAccountEmail.value,
                 cloudAvailable = FirebaseAccountRepository(applicationContext).isAvailable,
+                onAssistantVisible = { visible -> onAssistantVisibilityChanged(visible) },
                 lines = terminalUiLines,
                 prompt = if (::fs.isInitialized) fs.prompt() else "nexus$",
                 awaitingSecret = ::shell.isInitialized && shell.isAwaitingSecret,
@@ -312,6 +338,8 @@ class MainActivity : AppCompatActivity(), PageActions {
     override fun onDestroy() {
         pushToTalkHandler?.stop()
         pushToTalkHandler = null
+        assistantHandler.removeCallbacksAndMessages(null)
+        runCatching { unregisterReceiver(nowPlayingReceiver) }
         if (::prefs.isInitialized) prefs.edit().putBoolean(VoiceForegroundService.KEY_MIC_ENABLED, false).apply()
         speechOutput?.shutdown()
         speechOutput = null
@@ -605,17 +633,19 @@ class MainActivity : AppCompatActivity(), PageActions {
         }
     }
 
+    /** Cuaca mengikuti lokasi terkini; diperbarui tiap 10 menit (lokasi baru ikut terdeteksi). */
     private fun startWeatherLoop() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
-                    val w = weather.fetch().getOrNull()
+                    val place = NexusLocation.resolve(this@MainActivity)
+                    val w = weather.fetch(place.city, place.lat, place.lon).getOrNull()
                     if (w != null) {
-                        pagerAdapter.setWeather(w, null)
+                        NexusLive.setWeather(w, null)
                     } else {
-                        pagerAdapter.setWeather(null, "Cuaca tidak tersedia (offline?)")
+                        if (NexusLive.weather.value == null) NexusLive.setWeather(null, "Cuaca tidak tersedia (offline?)")
                     }
-                    delay(if (w != null) 30 * 60 * 1000L else 60_000L)
+                    delay(if (w != null) 10 * 60 * 1000L else 60_000L)
                 }
             }
         }
@@ -624,26 +654,29 @@ class MainActivity : AppCompatActivity(), PageActions {
     private fun startMediaCollector() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                MediaRepository.state.collect { pagerAdapter.setMedia(it) }
+                MediaRepository.state.collect { nowPlayingNotifier.update(it) }
             }
         }
     }
 
     /**
-     * Coroutine timer Nexus-Net Panel: baca daftar Wi-Fi tiap [WIFI_REFRESH_MS] (1 detik).
-     * Hanya berjalan saat Dashboard terlihat. Hanya SCAN/daftar, tanpa uji password.
+     * Refresh Wi-Fi periodik dengan interval hemat daya. UI menerima snapshot, bukan polling rapat.
      */
     private fun startWifiLoop() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (isActive) {
-                    val startedAt = SystemClock.elapsedRealtime()
-                    if (binding.viewPager.currentItem == NexusPagerAdapter.PAGE_DASHBOARD) {
-                        val snap = withContext(Dispatchers.Default) { wifiScanner.poll() }
-                        pagerAdapter.setWifi(snap)
+                    // NexusNetService sudah memiliki scanner sendiri. Jangan memicu radio scan kedua.
+                    if (!com.nexus.cli.nexusnet.NexusNetService.isRunning) {
+                        val startedAt = SystemClock.elapsedRealtime()
+                        val snap = withContext(Dispatchers.IO) { wifiScanner.poll() }
+                        NexusLive.setWifi(snap)
+                        val spent = SystemClock.elapsedRealtime() - startedAt
+                        delay((WIFI_REFRESH_MS - spent).coerceAtLeast(1_000L))
+                    } else {
+                        NexusLive.setWifi(com.nexus.cli.nexusnet.WifiSnapshot(note = "Pemindaian NEXUS-NET aktif"))
+                        delay(WIFI_REFRESH_MS)
                     }
-                    val spent = SystemClock.elapsedRealtime() - startedAt
-                    delay((WIFI_REFRESH_MS - spent).coerceAtLeast(100L))
                 }
             }
         }
@@ -722,9 +755,13 @@ class MainActivity : AppCompatActivity(), PageActions {
         val handler = VoiceCommandHandler(
             context = this,
             onHeard = { text, isFinal ->
-                if (isFinal && text.isNotBlank()) nexusVm.say("Aku mendengar: $text", NexusPresenceState.THINKING)
+                if (isFinal && text.isNotBlank()) {
+                    if (assistantVisible) runOnUiThread { handleAssistantUtterance(text) }
+                    else nexusVm.say("Aku mendengar: $text", NexusPresenceState.THINKING)
+                }
             },
             onCommand = { command ->
+                if (assistantVisible) return@VoiceCommandHandler
                 if (shell.isAwaitingSecret) {
                     appendText("[voice] perintah diabaikan: terminal sedang meminta password.", LineType.SYSTEM)
                 } else runVoiceCommand(command)
@@ -738,7 +775,7 @@ class MainActivity : AppCompatActivity(), PageActions {
             },
             continuousListening = false,
             languageTag = "id-ID",
-            onSessionFinished = { runOnUiThread { stopPushToTalk() } },
+            onSessionFinished = { runOnUiThread { stopPushToTalk(); resumeAssistantListening(delayMs = 600L) } },
             onAudioLevel = { rms -> runOnUiThread { nexusVm.setAmplitude(rms) } }
         )
         pushToTalkHandler = handler
@@ -746,6 +783,55 @@ class MainActivity : AppCompatActivity(), PageActions {
         if (!handler.start()) {
             stopPushToTalk()
             toast("Speech Recognition tidak tersedia di perangkat ini")
+        }
+    }
+
+    // ---------- Assistant (muncul dari tepi kiri) ----------
+
+    private fun onAssistantVisibilityChanged(visible: Boolean) {
+        if (!visible && !assistantVisible) return
+        assistantVisible = visible
+        assistantAwaitCommand = false
+        assistantHandler.removeCallbacksAndMessages(null)
+        if (visible) {
+            nexusVm.say("Ucapkan \"Nexus\" untuk memanggilku.", NexusPresenceState.IDLE)
+            resumeAssistantListening(delayMs = 300L)
+        } else {
+            stopPushToTalk()
+            speechOutput?.stop()
+            nexusVm.say("", NexusPresenceState.IDLE)
+        }
+    }
+
+    /** Mulai mendengarkan lagi hanya bila assistant terbuka dan Nexus tidak sedang bicara. */
+    private fun resumeAssistantListening(delayMs: Long = 250L) {
+        if (!assistantVisible) return
+        assistantHandler.removeCallbacksAndMessages(null)
+        assistantHandler.postDelayed({
+            if (!assistantVisible || pushToTalkHandler != null) return@postDelayed
+            if (nexusVm.state.value == NexusPresenceState.SPEAKING) return@postDelayed // onFinished akan memanggil lagi
+            if (hasMicPermission()) beginPushToTalk()
+            else permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+        }, delayMs)
+    }
+
+    /** "Nexus" -> "Siap, menerima perintah" -> ucapan berikutnya dijalankan sebagai perintah terminal. */
+    private fun handleAssistantUtterance(text: String) {
+        val wake = nexusWakeRegex.find(text)
+        val rest = wake?.groupValues?.get(1)?.trim().orEmpty()
+        when {
+            assistantAwaitCommand -> {
+                assistantAwaitCommand = false
+                val command = rest.ifBlank { text.trim() }
+                nexusVm.say("Menjalankan: $command", NexusPresenceState.THINKING)
+                runVoiceCommand(command)
+            }
+            wake != null && rest.isEmpty() -> {
+                assistantAwaitCommand = true
+                nexusVm.say("Siap, menerima perintah", NexusPresenceState.SPEAKING)
+            }
+            wake != null -> runVoiceCommand(rest)
+            else -> resumeAssistantListening() // bukan panggilan "Nexus": abaikan
         }
     }
 
@@ -783,7 +869,7 @@ class MainActivity : AppCompatActivity(), PageActions {
         const val KEY_ASKED_LOCATION = "asked_location_ssid"
 
         /** Interval refresh Nexus-Net Panel (ms). */
-        const val WIFI_REFRESH_MS = 1_000L
+        const val WIFI_REFRESH_MS = 60_000L
     }
 }
 

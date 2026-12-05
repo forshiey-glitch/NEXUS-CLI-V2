@@ -4,7 +4,20 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import com.nexus.cli.NexusLive
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,6 +29,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -36,10 +51,12 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 
-private enum class WorkspacePage(val label: String, val mark: String) {
-    HOME("Home", "⌂"), TERMINAL("Terminal", ">_"), ASSISTANT("Assistant", "✳"),
-    NETWORK("NEXUS-NET", "⌁"), ACCOUNT("Account", "◎"), SETTINGS("Settings", "⚙")
+private enum class WorkspacePage(val label: String, val icon: DockIcon) {
+    HOME("Home", DockIcon.HOME), TERMINAL("Terminal", DockIcon.TERMINAL), NETWORK("NEXUS-NET", DockIcon.NETWORK),
+    ACCOUNT("Account", DockIcon.ACCOUNT), SETTINGS("Settings", DockIcon.SETTINGS)
 }
 
 @Composable
@@ -47,6 +64,8 @@ fun NexusWorkspace(
     theme: ThemeManager.ThemeConfig,
     accentIndex: Int,
     onAccentChange: (Int) -> Unit,
+    customPalette: List<Int>,
+    onSaveCustomPalette: (List<Int>) -> Unit,
     onThemeChange: (String) -> Unit,
     onMicClick: () -> Unit,
     onCommand: (String) -> Unit,
@@ -65,252 +84,156 @@ fun NexusWorkspace(
     micActive: Boolean,
     onOpenSystemSettings: () -> Unit,
     glassEnabled: Boolean,
-    onGlassChange: (Boolean) -> Unit
+    onGlassChange: (Boolean) -> Unit,
+    onAssistantVisible: (Boolean) -> Unit = {}
 ) {
-    val context = LocalContext.current
+    val pages = remember { WorkspacePage.values().toList() }
     var page by remember { mutableStateOf(WorkspacePage.HOME) }
+    var terminalFullscreen by remember { mutableStateOf(false) }
+    var assistantOpen by remember { mutableStateOf(false) }
     val bg = Color(theme.background)
     val panel = Color(theme.backgroundSecondary)
     val surface = Color(theme.surface)
     val fg = Color(theme.textPrimary)
     val muted = Color(theme.textSecondary)
-    val accent = Color(NexusAppearance.accents.getOrElse(accentIndex) { theme.accent })
-    val network by NexusNetPresenter.state.collectAsState()
-    val media by MediaRepository.state.collectAsState()
-    var now by remember { mutableStateOf(Date()) }
+    val accent = Color(if (accentIndex == NexusAppearance.CUSTOM_ACCENT_INDEX) customPalette.firstOrNull() ?: theme.accent else NexusAppearance.accents.getOrElse(accentIndex) { theme.accent })
+    val accentSecondary = Color(if (accentIndex == NexusAppearance.CUSTOM_ACCENT_INDEX) customPalette.getOrElse(1) { theme.accent } else theme.accent)
+    val accentHighlight = Color(if (accentIndex == NexusAppearance.CUSTOM_ACCENT_INDEX) customPalette.getOrElse(2) { theme.accent } else theme.accent)
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var appQuery by remember { mutableStateOf("") }
-    var installedApps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = Date()
-            delay(1000)
-        }
-    }
-    LaunchedEffect(page) {
-        if (page == WorkspacePage.HOME) {
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            @Suppress("DEPRECATION")
-            installedApps = context.packageManager.queryIntentActivities(intent, 0)
-                .map { it.loadLabel(context.packageManager).toString() to it.activityInfo.packageName }
-                .filter { it.second != context.packageName }
-                .distinctBy { it.second }
-                .sortedBy { it.first.lowercase(Locale.getDefault()) }
-        }
-    }
-    BackHandler(page != WorkspacePage.HOME) { page = WorkspacePage.HOME }
+    LaunchedEffect(assistantOpen) { onAssistantVisible(assistantOpen) }
+    BackHandler(assistantOpen) { assistantOpen = false }
+    BackHandler(!assistantOpen && !terminalFullscreen && page != WorkspacePage.HOME) { page = WorkspacePage.HOME }
 
-    Row(Modifier.fillMaxSize().background(bg).padding(18.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-        // Narrow navigation rail leaves most landscape width for the active workspace.
-        Column(
-            Modifier.width(174.dp).fillMaxHeight().background(panel, RoundedCornerShape(22.dp)).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+    val fullscreen = terminalFullscreen && page == WorkspacePage.TERMINAL
+    Box(
+        Modifier.fillMaxSize().background(bg).drawBehind {
+            drawCircle(accent.copy(alpha = .10f), size.width * .38f, Offset(size.width * .95f, size.height * .05f))
+            drawCircle(accentSecondary.copy(alpha = .06f), size.width * .30f, Offset(size.width * .05f, size.height * .95f))
+            drawCircle(accentHighlight.copy(alpha = .035f), size.width * .18f, Offset(size.width * .78f, size.height * .88f))
+        }
+    ) {
+        Row(
+            Modifier.fillMaxSize().padding(
+                start = if (fullscreen) 0.dp else 22.dp,
+                top = if (fullscreen) 0.dp else 12.dp,
+                end = if (fullscreen) 0.dp else 14.dp,
+                bottom = if (fullscreen) 0.dp else 12.dp
+            ),
+            horizontalArrangement = Arrangement.spacedBy(if (fullscreen) 0.dp else 14.dp)
         ) {
-            Text("NEXUS", color = fg, fontSize = 19.sp, fontWeight = FontWeight.Black, letterSpacing = 2.sp, modifier = Modifier.padding(10.dp))
-            Text("PERSONAL SYSTEM", color = muted, fontSize = 9.sp, letterSpacing = 1.3.sp, modifier = Modifier.padding(start = 10.dp, bottom = 10.dp))
-            WorkspacePage.values().forEach { item ->
-                val selected = page == item
-                Row(
-                    Modifier.fillMaxWidth().background(if (selected) accent.copy(alpha = .16f) else Color.Transparent, RoundedCornerShape(13.dp))
-                        .clickable { page = item }.padding(horizontal = 11.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(item.mark, color = if (selected) accent else muted, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(28.dp))
-                    Text(item.label, color = if (selected) fg else muted, fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+            if (!fullscreen) {
+                Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    NexusDock(
+                        icons = pages.map { it.icon }, labels = pages.map { it.label }, selected = pages.indexOf(page),
+                        accent = accent, glass = if (glassEnabled) surface else panel, idle = muted,
+                        onSelect = { page = pages[it] }
+                    )
                 }
             }
-            Spacer(Modifier.weight(1f))
-            Text("NEXUS-CLI V2", color = muted, fontSize = 9.sp, modifier = Modifier.padding(10.dp))
+            Column(
+                Modifier.weight(1f).fillMaxHeight().pointerInput(page) {
+                    var drag = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { drag = 0f },
+                        onHorizontalDrag = { _, delta -> drag += delta },
+                        onDragEnd = {
+                            val i = pages.indexOf(page)
+                            if (drag < -140f && i < pages.lastIndex) page = pages[i + 1]
+                            else if (drag > 140f && i > 0) page = pages[i - 1]
+                        }
+                    )
+                }
+            ) {
+                if (!fullscreen && page != WorkspacePage.HOME) {
+                    Text(page.label.uppercase(Locale.ROOT), color = fg, fontSize = 15.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
+                }
+                Crossfade(page, Modifier.weight(1f), label = "page") { current ->
+                    when (current) {
+                        WorkspacePage.HOME -> HomeWorkspace(surface, panel, fg, muted, accent)
+                        WorkspacePage.TERMINAL -> TerminalWorkspace(
+                            lines = lines, prompt = prompt, awaitingSecret = awaitingSecret,
+                            onSubmit = onCommand, onBack = { page = WorkspacePage.HOME },
+                            fullscreen = terminalFullscreen,
+                            onToggleFullscreen = { terminalFullscreen = !terminalFullscreen }
+                        )
+                        WorkspacePage.NETWORK -> NetworkWorkspaceHost(
+                            lines, prompt, awaitingSecret, surface, panel, fg, muted, accent, onCommand
+                        )
+                        WorkspacePage.ACCOUNT -> AccountScreen(surface, panel, fg, muted, accent, cloudAvailable, accountEmail, email, password,
+                            onEmail = { email = it }, onPassword = { password = it }, onAuth = { register -> onAccountAuth(email.trim(), password, register) },
+                            onAttach = onAccountAttach, onLogout = onAccountLogout)
+                        WorkspacePage.SETTINGS -> SettingsScreen(surface, panel, fg, muted, accent, theme.name, accentIndex, glassEnabled, customPalette, onThemeChange, onAccentChange, onSaveCustomPalette, onGlassChange, onOpenSystemSettings)
+                    }
+                }
+            }
         }
 
-        Column(Modifier.weight(1f).fillMaxHeight()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(page.label.uppercase(Locale.ROOT), color = fg, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                    Text("${SimpleDateFormat("EEEE, dd MMMM yyyy", Locale("id", "ID")).format(now)}  ·  ${SimpleDateFormat("HH:mm:ss", Locale.US).format(now)}", color = muted, fontSize = 10.sp)
+        // Zona geser di tepi kiri layar: geser ke tengah untuk memunculkan Assistant.
+        if (!assistantOpen) {
+            Box(
+                Modifier.align(Alignment.CenterStart).fillMaxHeight().width(22.dp).pointerInput(Unit) {
+                    var drag = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { drag = 0f },
+                        onHorizontalDrag = { change, delta -> change.consume(); drag += delta; if (drag > 60.dp.toPx()) { assistantOpen = true; drag = -1e6f } }
+                    )
                 }
-                Text("● SYSTEM READY", color = Color(0xFF82B99A), fontSize = 9.sp, letterSpacing = 1.sp)
-            }
-            Spacer(Modifier.height(14.dp))
-            when (page) {
-                WorkspacePage.HOME -> HomeScreen(
-                    surface, panel, fg, muted, accent, now, installedApps, appQuery,
-                    onQuery = { appQuery = it },
-                    onLaunch = { pkg -> context.packageManager.getLaunchIntentForPackage(pkg)?.let { launchIntent -> context.startActivity(launchIntent) } },
-                    onNavigate = { page = it },
-                    mediaTitle = media.title, mediaArtist = media.artist, mediaPlaying = media.isPlaying,
-                    assistantState = assistantState, assistantAmplitude = assistantAmplitude,
-                    onMediaToggle = {
-                        if (!media.hasAccess) {
-                            runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
-                        } else {
-                            MediaRepository.onPlayPressed { pkg ->
-                                val launch = context.packageManager.getLaunchIntentForPackage(pkg)
-                                if (launch != null) { context.startActivity(launch); true } else false
-                            }
-                        }
-                    }
-                )
-                WorkspacePage.TERMINAL -> TerminalWorkspace(
-                    lines = lines, prompt = prompt, awaitingSecret = awaitingSecret,
-                    onSubmit = onCommand, onBack = { page = WorkspacePage.HOME }
-                )
-                WorkspacePage.ASSISTANT -> AssistantScreen(surface, panel, fg, muted, accent, assistantState, assistantAmplitude, assistantStatus, assistantMessage, micActive, onMicClick)
-                WorkspacePage.NETWORK -> NetworkScreen(surface, panel, fg, muted, accent, network.targets, network.scanning, network.scanStatus, network.connectStatus, network.selected, onCommand) { target ->
-                    val index = network.targets.indexOfFirst { it.bssid == target.bssid } + 1
-                    if (index > 0) onCommand("nexus-net select $index")
-                }
-                WorkspacePage.ACCOUNT -> AccountScreen(surface, panel, fg, muted, accent, cloudAvailable, accountEmail, email, password,
-                    onEmail = { email = it }, onPassword = { password = it }, onAuth = { register -> onAccountAuth(email.trim(), password, register) },
-                    onAttach = onAccountAttach, onLogout = onAccountLogout)
-                WorkspacePage.SETTINGS -> SettingsScreen(surface, panel, fg, muted, accent, theme.name, accentIndex, glassEnabled, onThemeChange, onAccentChange, onGlassChange, onOpenSystemSettings)
-            }
+            )
         }
+        AssistantPeek(
+            visible = assistantOpen, state = assistantState, amplitude = assistantAmplitude, status = assistantStatus,
+            message = assistantMessage, micActive = micActive, accent = accent, panel = panel, surface = surface, fg = fg, muted = muted,
+            onMic = onMicClick, onClose = { assistantOpen = false }
+        )
     }
 }
 
+/** Assistant kecil: hanya muncul saat digeser dari tepi kiri; robot + gelembung ucapan. */
 @Composable
-private fun HomeScreen(
-    surface: Color, panel: Color, fg: Color, muted: Color, accent: Color, now: Date,
-    apps: List<Pair<String, String>>, query: String, onQuery: (String) -> Unit, onLaunch: (String) -> Unit,
-    onNavigate: (WorkspacePage) -> Unit, mediaTitle: String, mediaArtist: String, mediaPlaying: Boolean,
-    assistantState: NexusPresenceState, assistantAmplitude: Float, onMediaToggle: () -> Unit
+private fun AssistantPeek(
+    visible: Boolean, state: NexusPresenceState, amplitude: Float, status: String, message: String, micActive: Boolean,
+    accent: Color, panel: Color, surface: Color, fg: Color, muted: Color, onMic: () -> Unit, onClose: () -> Unit
 ) {
-    val filtered = apps.filter { it.first.contains(query, true) || it.second.contains(query, true) }
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Column(Modifier.weight(1.05f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            PanelCard(surface, Modifier.weight(1f)) {
-                Text("GOOD ${if (java.time.LocalTime.now().hour < 12) "MORNING" else if (java.time.LocalTime.now().hour < 18) "AFTERNOON" else "EVENING"}", color = muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
-                Text(SimpleDateFormat("HH:mm", Locale.US).format(now), color = fg, fontSize = 48.sp, fontWeight = FontWeight.Light)
-                Text("NEXUS siap menemanimu.", color = muted, fontSize = 12.sp)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    NexusRobot(state = assistantState, amplitude = assistantAmplitude, accentColor = accent, faceColor = panel, modifier = Modifier.size(92.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(when (assistantState) {
-                            NexusPresenceState.LISTENING -> "Aku mendengarkan…"
-                            NexusPresenceState.THINKING, NexusPresenceState.EXECUTING -> "Sedang memproses…"
-                            NexusPresenceState.SPEAKING -> "Ini jawabanku!"
-                            NexusPresenceState.ERROR -> "Ada yang perlu diperiksa."
-                            else -> "Hai! Ada yang bisa kubantu?"
-                        }, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Tekan Assistant untuk mulai bicara denganku.", color = muted, fontSize = 10.sp)
-                    }
-                }
-                Spacer(Modifier.height(5.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SmallAction("Terminal", ">_", accent) { onNavigate(WorkspacePage.TERMINAL) }
-                    SmallAction("Assistant", "✳", accent) { onNavigate(WorkspacePage.ASSISTANT) }
-                    SmallAction("Network", "⌁", accent) { onNavigate(WorkspacePage.NETWORK) }
-                }
-            }
-            PanelCard(surface, Modifier.weight(1f)) {
-                Text("NOW PLAYING", color = muted, fontSize = 10.sp, letterSpacing = 1.3.sp)
-                Text(mediaTitle, color = fg, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(mediaArtist, color = muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.weight(1f))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (mediaPlaying) "PLAYING" else "PAUSED / IDLE", color = accent, fontSize = 9.sp)
-                    Spacer(Modifier.weight(1f))
-                    OutlinedButton(onClick = onMediaToggle) { Text(if (mediaPlaying) "PAUSE" else "PLAY") }
-                }
-            }
-        }
-        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("APPLICATIONS", color = fg, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
-            BasicTextField(query, onQuery, Modifier.fillMaxWidth().background(panel, RoundedCornerShape(12.dp)).padding(12.dp), singleLine = true,
-                textStyle = androidx.compose.ui.text.TextStyle(color = fg, fontSize = 12.sp), decorationBox = { inner -> Box { if (query.isEmpty()) Text("Search installed apps…", color = muted, fontSize = 12.sp); inner() } })
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                itemsIndexed(filtered.take(60)) { _, app ->
-                    Row(Modifier.fillMaxWidth().background(surface, RoundedCornerShape(11.dp)).clickable { onLaunch(app.second) }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(app.first, color = fg, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("OPEN  ›", color = accent, fontSize = 9.sp)
-                    }
-                }
-            }
-        }
+    AnimatedVisibility(visible, enter = fadeIn(), exit = fadeOut()) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .35f)).clickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) { onClose() })
     }
-}
-
-@Composable
-private fun AssistantScreen(surface: Color, panel: Color, fg: Color, muted: Color, accent: Color, state: NexusPresenceState, amplitude: Float, status: String, message: String, mic: Boolean, onMic: () -> Unit) {
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        PanelCard(surface, Modifier.weight(.8f)) {
-            Text("ASSISTANT STATUS", color = muted, fontSize = 10.sp, letterSpacing = 1.2.sp)
-            Spacer(Modifier.height(20.dp))
-            NexusRobot(state = state, amplitude = amplitude, accentColor = accent, faceColor = panel, modifier = Modifier.fillMaxWidth().height(210.dp))
-            Text(when (state) {
-                NexusPresenceState.LISTENING -> "Aku sedang mendengarkan"
-                NexusPresenceState.THINKING, NexusPresenceState.EXECUTING -> "Sedang berpikir…"
-                NexusPresenceState.SPEAKING -> "Aku punya jawaban!"
-                NexusPresenceState.ERROR -> "Ada kendala"
-                else -> "Halo! Aku Nexus."
-            }, color = fg, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text(status, color = muted, fontSize = 12.sp)
-            Spacer(Modifier.weight(1f))
-            Button(onClick = onMic, modifier = Modifier.fillMaxWidth()) { Text(if (mic) "STOP LISTENING" else "PUSH TO TALK") }
-            Text("Mikrofon hanya aktif setelah tombol ditekan. Terminal tidak perlu dibuka.", color = muted, fontSize = 9.sp)
-        }
-        PanelCard(surface, Modifier.weight(1.4f)) {
-            Text("LATEST RESPONSE", color = muted, fontSize = 10.sp, letterSpacing = 1.2.sp)
-            Spacer(Modifier.height(12.dp))
-            Text(message.ifBlank { "Assistant siap menerima perintah." }, color = fg, fontSize = 15.sp)
-            Spacer(Modifier.weight(1f))
-            Text("VOICE / LOCAL COMMAND BRIDGE", color = accent, fontSize = 9.sp, letterSpacing = 1.sp)
-        }
-    }
-}
-
-@Composable
-private fun NetworkScreen(surface: Color, panel: Color, fg: Color, muted: Color, accent: Color, targets: List<WifiTarget>, scanning: Boolean, status: String, connect: String, selected: WifiTarget?, onCommand: (String) -> Unit, onSelect: (WifiTarget) -> Unit) {
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        PanelCard(surface, Modifier.weight(1f)) {
-            Text("NETWORK LAB", color = muted, fontSize = 10.sp, letterSpacing = 1.2.sp)
-            Text(if (scanning) "SCANNING" else "STANDBY", color = accent, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Text(status, color = fg, fontSize = 12.sp)
-            Text("Connection: $connect", color = muted, fontSize = 10.sp)
-            Spacer(Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { onCommand("nexus-net scan") }) { Text("START SCAN") }
-                OutlinedButton(onClick = { onCommand("nexus-net stop") }) { Text("STOP") }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = { onCommand("nexus-net db") }) { Text("HISTORY") }
-                OutlinedButton(onClick = { onCommand("nexus-net log") }) { Text("LAB LOG") }
-                OutlinedButton(onClick = { onCommand("nexus-net help") }) { Text("HELP") }
-            }
-            Text("DEFENSIVE TOOLKIT", color = accent, fontSize = 9.sp, letterSpacing = 1.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = { onCommand("nexus-diag interfaces") }) { Text("INTERFACES") }
-                OutlinedButton(onClick = { onCommand("nexus-scan help") }) { Text("INVENTORY") }
-                OutlinedButton(onClick = { onCommand("nexus-audit help") }) { Text("AUDIT") }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = { onCommand("nexus-report list") }) { Text("REPORTS") }
-                OutlinedButton(onClick = { onCommand("nexus-web help") }) { Text("WEB INSPECT") }
-                OutlinedButton(onClick = { onCommand("nexus-analyze help") }) { Text("ANALYSIS") }
-            }
-            Text("Gunakan modul hanya pada perangkat, jaringan, atau sistem yang kamu miliki atau mendapat izin untuk diuji. Pemindaian Wi-Fi tidak melakukan cracking.", color = muted, fontSize = 9.sp)
-        }
-        PanelCard(surface, Modifier.weight(1.4f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("DISCOVERED NETWORKS", color = fg, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text("${targets.size} FOUND", color = accent, fontSize = 9.sp)
-            }
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                itemsIndexed(targets) { index, target ->
-                    val isSelected = selected?.bssid == target.bssid
-                    Row(Modifier.fillMaxWidth().background(if (isSelected) accent.copy(alpha = .12f) else panel, RoundedCornerShape(10.dp)).clickable { onSelect(target) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(target.ssid.ifBlank { "<hidden>" }, color = fg, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            Text("${target.encryption} · CH ${target.channel} · ${target.signalDbm} dBm", color = muted, fontSize = 9.sp)
-                        }
-                        Text(if (isSelected) "SELECTED" else "SELECT", color = accent, fontSize = 9.sp)
+    AnimatedVisibility(
+        visible, enter = slideInHorizontally { -it } + fadeIn(), exit = slideOutHorizontally { -it } + fadeOut()
+    ) {
+        Box(Modifier.fillMaxHeight().padding(vertical = 14.dp, horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
+            Column(
+                Modifier.width(236.dp).clip(RoundedCornerShape(28.dp))
+                    .background(Brush.verticalGradient(listOf(surface.copy(alpha = .92f), panel.copy(alpha = .88f))))
+                    .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = .3f), accent.copy(alpha = .2f))), RoundedCornerShape(28.dp))
+                    .pointerInput(Unit) {
+                        var drag = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { drag = 0f },
+                            onHorizontalDrag = { _, d -> drag += d },
+                            onDragEnd = { if (drag < -60f) onClose() }
+                        )
                     }
-                }
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                NexusRobot(state = state, amplitude = amplitude, accentColor = accent, faceColor = panel, modifier = Modifier.size(96.dp))
+                Text(
+                    when (state) {
+                        NexusPresenceState.LISTENING -> "Mendengarkan…"
+                        NexusPresenceState.THINKING, NexusPresenceState.EXECUTING -> "Memproses…"
+                        NexusPresenceState.SPEAKING -> "Menjawab"
+                        NexusPresenceState.ERROR -> "Ada kendala"
+                        else -> "Ucapkan “Nexus”"
+                    }, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold
+                )
+                Text(message.ifBlank { status }, color = muted, fontSize = 11.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Text(
+                    if (micActive) "● MENDENGARKAN" else "○ KETUK UNTUK BICARA", color = if (micActive) accent else muted, fontSize = 9.sp, letterSpacing = 1.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(accent.copy(alpha = if (micActive) .2f else .08f)).clickable { onMic() }.padding(horizontal = 12.dp, vertical = 7.dp)
+                )
             }
-            Text("Pilih jaringan hanya menetapkan target. Proses koneksi meminta kata sandi manual melalui Terminal.", color = muted, fontSize = 9.sp)
         }
     }
 }
@@ -345,47 +268,136 @@ private fun AccountScreen(surface: Color, panel: Color, fg: Color, muted: Color,
 }
 
 @Composable
-private fun SettingsScreen(surface: Color, panel: Color, fg: Color, muted: Color, accent: Color, activeTheme: String, accentIndex: Int, glassEnabled: Boolean, onTheme: (String) -> Unit, onAccent: (Int) -> Unit, onGlass: (Boolean) -> Unit, onSystem: () -> Unit) {
+private fun SettingsScreen(surface: Color, panel: Color, fg: Color, muted: Color, accent: Color, activeTheme: String, accentIndex: Int, glassEnabled: Boolean, customPalette: List<Int>, onTheme: (String) -> Unit, onAccent: (Int) -> Unit, onSaveCustomPalette: (List<Int>) -> Unit, onGlass: (Boolean) -> Unit, onSystem: () -> Unit) {
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         PanelCard(surface, Modifier.weight(1f)) {
             Text("APPEARANCE", color = muted, fontSize = 10.sp, letterSpacing = 1.2.sp)
             Text("Theme presets", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            listOf("midnight", "graphite", "ocean", "sage", "plum", "light").forEach { name ->
-                Row(Modifier.fillMaxWidth().background(if (name == activeTheme) accent.copy(alpha = .15f) else panel, RoundedCornerShape(9.dp)).clickable { onTheme(name) }.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(name.replaceFirstChar { it.uppercase() }, color = fg, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                    if (name == activeTheme) Text("ACTIVE", color = accent, fontSize = 9.sp)
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                ThemeManager.availableThemes().distinct().forEach { name ->
+                    Row(Modifier.fillMaxWidth().background(if (name == activeTheme) accent.copy(alpha = .15f) else panel, RoundedCornerShape(9.dp)).clickable { onTheme(name) }.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(name.replaceFirstChar { it.uppercase() }, color = fg, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                        if (name == activeTheme) Text("ACTIVE", color = accent, fontSize = 9.sp)
+                    }
                 }
             }
         }
         PanelCard(surface, Modifier.weight(1f)) {
             Text("ACCENT COLOR", color = muted, fontSize = 10.sp, letterSpacing = 1.2.sp)
-            NexusAppearance.accents.forEachIndexed { index, color ->
-                Row(Modifier.fillMaxWidth().clickable { onAccent(index) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(18.dp).background(Color(color), RoundedCornerShape(6.dp)))
-                    Text("Accent ${index + 1}", color = fg, fontSize = 11.sp, modifier = Modifier.weight(1f).padding(start = 10.dp))
-                    if (index == accentIndex) Text("ACTIVE", color = accent, fontSize = 9.sp)
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                NexusAppearance.accents.forEachIndexed { index, color ->
+                    Row(Modifier.fillMaxWidth().clickable { onAccent(index) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(18.dp).background(Color(color), RoundedCornerShape(6.dp)))
+                        Text("Accent ${index + 1}", color = fg, fontSize = 11.sp, modifier = Modifier.weight(1f).padding(start = 10.dp))
+                        if (index == accentIndex) Text("ACTIVE", color = accent, fontSize = 9.sp)
+                    }
                 }
+                var customOne by remember(customPalette) { mutableStateOf(NexusAppearance.toHex(customPalette.getOrElse(0) { 0xFF8798C9.toInt() })) }
+                var customTwo by remember(customPalette) { mutableStateOf(NexusAppearance.toHex(customPalette.getOrElse(1) { 0xFF78A9A2.toInt() })) }
+                var customThree by remember(customPalette) { mutableStateOf(NexusAppearance.toHex(customPalette.getOrElse(2) { 0xFFB49A78.toInt() })) }
+                Text("CUSTOM PALETTE · 3 COLORS", color = muted, fontSize = 9.sp, letterSpacing = 1.sp, modifier = Modifier.padding(top = 8.dp))
+                ColorHexField("Primary", customOne, { customOne = it }, fg, muted)
+                ColorHexField("Secondary", customTwo, { customTwo = it }, fg, muted)
+                ColorHexField("Highlight", customThree, { customThree = it }, fg, muted)
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    listOf(customOne, customTwo, customThree).forEach { value ->
+                        val color = NexusAppearance.parseHexColor(value)
+                        Box(Modifier.weight(1f).height(12.dp).background(color?.let { Color(it) } ?: panel, RoundedCornerShape(6.dp)))
+                    }
+                }
+                Button(
+                    onClick = {
+                        val colors = listOf(customOne, customTwo, customThree).mapNotNull { NexusAppearance.parseHexColor(it) }
+                        if (colors.size == 3) onSaveCustomPalette(colors)
+                    },
+                    enabled = listOf(customOne, customTwo, customThree).all { NexusAppearance.parseHexColor(it) != null },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (accentIndex == NexusAppearance.CUSTOM_ACCENT_INDEX) "APPLY CUSTOM COLORS" else "SAVE & APPLY CUSTOM COLORS") }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Glass surfaces", color = fg, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = glassEnabled, onCheckedChange = onGlass)
+                }
+                OutlinedButton(onClick = onSystem, modifier = Modifier.fillMaxWidth()) { Text("ANDROID SYSTEM SETTINGS") }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Glass surfaces", color = fg, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                Switch(checked = glassEnabled, onCheckedChange = onGlass)
-            }
-            Spacer(Modifier.weight(1f))
-            OutlinedButton(onClick = onSystem, modifier = Modifier.fillMaxWidth()) { Text("ANDROID SYSTEM SETTINGS") }
         }
     }
 }
 
 @Composable
-private fun PanelCard(color: Color, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.background(color, RoundedCornerShape(18.dp)).border(1.dp, Color.White.copy(alpha = .045f), RoundedCornerShape(18.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp), content = content)
+private fun ColorHexField(label: String, value: String, onValue: (String) -> Unit, fg: Color, muted: Color) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, color = muted, fontSize = 10.sp, modifier = Modifier.width(66.dp))
+        BasicTextField(
+            value = value,
+            onValueChange = { onValue(it.take(9)) },
+            modifier = Modifier.weight(1f).background(Color.Black.copy(alpha = .10f), RoundedCornerShape(7.dp)).padding(horizontal = 9.dp, vertical = 7.dp),
+            singleLine = true,
+            textStyle = androidx.compose.ui.text.TextStyle(color = fg, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+        )
+        val parsed = NexusAppearance.parseHexColor(value)
+        Box(Modifier.size(18.dp).background(parsed?.let { Color(it) } ?: muted.copy(alpha = .25f), RoundedCornerShape(5.dp)))
+    }
 }
 
 @Composable
-private fun SmallAction(label: String, icon: String, accent: Color, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
-        Text("$icon  $label", color = accent, fontSize = 10.sp)
+private fun HomeWorkspace(surface: Color, panel: Color, fg: Color, muted: Color, accent: Color) {
+    val context = LocalContext.current
+    var now by remember { mutableStateOf(Date()) }
+    LaunchedEffect(Unit) {
+        while (true) { now = Date(); delay(1_000L) }
     }
+    val weather by NexusLive.weather.collectAsState()
+    val weatherError by NexusLive.weatherError.collectAsState()
+    val media by MediaRepository.state.collectAsState()
+    var appQuery by remember { mutableStateOf("") }
+    var installedApps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        @Suppress("DEPRECATION")
+        installedApps = context.packageManager.queryIntentActivities(intent, 0)
+            .map { it.loadLabel(context.packageManager).toString() to it.activityInfo.packageName }
+            .filter { it.second != context.packageName }
+            .distinctBy { it.second }
+            .sortedBy { it.first.lowercase(Locale.getDefault()) }
+    }
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.weight(1.1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ClockWeatherCard(now, weather, weatherError, surface, fg, muted, accent, Modifier.fillMaxWidth().weight(.85f))
+            NowPlayingCard(
+                media, surface, fg, muted, accent,
+                onPrev = { MediaRepository.previous() }, onNext = { MediaRepository.next() },
+                onToggle = {
+                    if (!media.hasAccess) runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                    else MediaRepository.onPlayPressed { pkg ->
+                        val launch = context.packageManager.getLaunchIntentForPackage(pkg)
+                        if (launch != null) { context.startActivity(launch); true } else false
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().weight(1.15f)
+            )
+        }
+        AuroraApps(
+            installedApps, appQuery, { appQuery = it },
+            { pkg -> context.packageManager.getLaunchIntentForPackage(pkg)?.let { context.startActivity(it) } },
+            surface, panel, fg, muted, accent,
+            Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(22.dp)).background(surface.copy(alpha = .55f)).padding(14.dp)
+        )
+    }
+}
+
+@Composable
+private fun NetworkWorkspaceHost(
+    lines: List<TerminalLine>, prompt: String, awaitingSecret: Boolean,
+    surface: Color, panel: Color, fg: Color, muted: Color, accent: Color, onCommand: (String) -> Unit
+) {
+    val lab by NexusNetPresenter.state.collectAsState()
+    val wifi by NexusLive.wifi.collectAsState()
+    NexusNetworkScreen(wifi, lab, lines, prompt, awaitingSecret, surface, panel, fg, muted, accent, onCommand, Modifier.fillMaxSize())
+}
+
+@Composable
+private fun PanelCard(color: Color, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.background(color, RoundedCornerShape(18.dp)).border(1.dp, Color.White.copy(alpha = .045f), RoundedCornerShape(18.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp), content = content)
 }
 
 @Composable
