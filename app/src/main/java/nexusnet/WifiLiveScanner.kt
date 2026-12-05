@@ -19,12 +19,12 @@ data class WifiSnapshot(
 )
 
 /**
- * Pembaca daftar Wi-Fi ringan untuk polling tiap ~1 detik. HANYA melihat jaringan (SSID, sinyal,
- * enkripsi, channel). Tidak ada uji password.
+ * Pembaca daftar Wi-Fi ringan yang dipanggil berkala oleh Activity (interval normal 60 detik).
+ * HANYA melihat SSID, sinyal, enkripsi, dan channel; tidak menguji password.
  *
- * Android membatasi startScan() (foreground: sekitar 4 kali per 2 menit), jadi radio tidak bisa
- * dipindai tiap detik. Yang dilakukan tiap detik adalah membaca scanResults terbaru dari sistem;
- * startScan() dipicu tiap [START_SCAN_EVERY_MS] agar kuota tidak habis dalam beberapa detik.
+ * Android membatasi startScan() (foreground sekitar 4 kali per 2 menit). Interval internal
+ * [START_SCAN_EVERY_MS] menjadi pengaman tambahan agar pemanggil tidak memicu radio terlalu rapat.
+ * Saat NexusNetService aktif, Activity menonaktifkan polling ini agar tidak terjadi scan ganda.
  */
 class WifiLiveScanner(context: Context) {
 
